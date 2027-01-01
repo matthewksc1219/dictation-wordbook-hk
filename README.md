@@ -21,12 +21,15 @@
   最多 5 個 OpenAI 相容 endpoint，Key 只存裝置、匯出剔除），逐次同意先將相傳去你揀嘅供應商；
   或者唔用 AI，對住相片手動入詞／人手改卷，唔傳相去任何地方。
 
-## 設定 AI Key 用 OCR（v1.0.1 起）
+## 設定 AI Key 用 OCR（v1.0.2 起加 Agnes 預設）
 
 1. 開 App →「我的」→「AI Key（影相 OCR 要用）」→「＋ 加 AI Key」。
-2. 揀供應商：推薦 Google Gemini（去 aistudio.google.com/apikey 申請，免費唔綁卡）或
-   Groq（console.groq.com/keys，免費唔綁卡）；申請前請核實收費同免費額度。
-   endpoint 同模型名會自動填，唔使改。
+2. 揀供應商：預設 Agnes AI（去 platform.agnes-ai.com 申請，agnes-3.0-flash
+   官方文件支援文字＋圖片輸入識睇相；定價表列價 input US$0.05／output US$0.15
+   每 1M tokens，Angel User Trial Price 目前 $0，試用期完可能收費，唔再免費就停，
+   唔好綁卡）；或者 Google Gemini（aistudio.google.com/apikey，免費額度唔綁卡）、
+   Groq（console.groq.com/keys，免費額度唔綁卡）。申請／使用前請核實收費。
+   endpoint 同模型名會自動填，唔使改。唔好傳私人或兒童敏感資料相片，只傳詞表相。
 3. 貼上 Key——會自動儲存並顯示「✅ 已儲存（尾四位）」，重新整理都仲喺度。
    注意：喺 Safari 入嘅 Key，同主畫面 App 嘅儲存係分開嘅，要喺你實際用嗰度入。
 4. 撳「測試連線」，見到「✅ 連線成功」先去影相 OCR；失敗會白話講明原因同下一步。

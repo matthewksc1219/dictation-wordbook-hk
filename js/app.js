@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA;
-var VERSION = '1.0.1';
+var VERSION = '1.0.2';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -478,7 +478,7 @@ function renderCropStage(body, dataUrl) {
     '<button data-l="mix">中英混合</button><button data-l="py">拼音</button></div>' +
     '<div class="checkrow"><input type="checkbox" id="ocrConsent" style="width:28px;height:28px">' +
     '<div class="grow"><strong>我同意將裁剪圖傳去我設定嘅 AI 供應商識別</strong>' +
-    '<div class="muted small">只傳今次裁剪圖；供應商點處理相片跟返佢嘅私隱政策。唔同意就用下面手動入詞，唔會傳相。</div></div></div>' +
+    '<div class="muted small">只傳今次裁剪圖去你設定嘅供應商（例如 Agnes AI）；供應商點處理相片跟返佢嘅私隱政策。唔好傳私人或者兒童敏感資料相片，只傳詞表相。唔同意就用下面手動入詞，唔會傳相。</div></div></div>' +
     '<button class="btn block" id="ocrBtn">用自備 AI Key 識別</button>' +
     '<div id="ocrStatus" class="muted" style="margin:10px 0"></div>' +
     '<h3>校對清單</h3><p class="muted small">識別結果或者手動輸入，逐詞改好、刪走唔要嘅，先建立任務。低信心詞會黃色標示要你核對。</p>' +
@@ -563,7 +563,7 @@ function renderCropStage(body, dataUrl) {
         var sw = box.offsetWidth * scaleX, sh = box.offsetHeight * scaleY;
         var canvas = document.createElement('canvas');
         var rot = rotation % 180 !== 0;
-        canvas.width = Math.min(rot ? sh : sw, 1600); canvas.height = Math.min(rot ? sw : sh, 1600);
+        canvas.width = Math.max(1, Math.round(Math.min(rot ? sh : sw, 1600))); canvas.height = Math.max(1, Math.round(Math.min(rot ? sw : sh, 1600)));
         var ctx = canvas.getContext('2d');
         if (enhance) ctx.filter = 'grayscale(1) contrast(1.45) brightness(1.08)';
         ctx.translate(canvas.width / 2, canvas.height / 2);
@@ -580,7 +580,7 @@ function renderCropStage(body, dataUrl) {
     var btn = $('#ocrBtn', stage);
     var keyCfg = activeByok();
     if (!keyCfg) {
-      status.innerHTML = '⚠️ 未設定 AI Key，所以識別唔到。撳下面掣去設定（免費 Gemini 約 2 分鐘），或者用手動校對入詞。<br>' +
+      status.innerHTML = '⚠️ 未設定 AI Key，所以識別唔到。撳下面掣去設定（Agnes／Gemini 約 2 分鐘，唔綁卡），或者用手動校對入詞。<br>' +
         '<button class="btn small" id="ocrGoKey" style="min-height:48px;margin-top:8px">去設定 AI Key</button>';
       $('#ocrGoKey', stage).onclick = goByokSettings;
       return;
@@ -659,6 +659,13 @@ function parseAIJson(txt) {
 }
 /* ----- BYOK helpers: presets, plain-language errors, test connection ----- */
 var BYOK_PRESETS = {
+  agnes: { label: 'Agnes AI（識睇相，試用期 $0、唔綁卡）', name: 'Agnes AI',
+    endpoint: 'https://apihub.agnes-ai.com/v1', model: 'agnes-3.0-flash',
+    note: '去 platform.agnes-ai.com 申請 API Key，貼上嚟就用得，endpoint 同模型已自動填。' +
+      'Agnes 官方文件：agnes-3.0-flash 支援文字＋圖片輸入（識睇相），可用嚟影相 OCR 同改手寫。' +
+      '收費：定價表列價 input US$0.05／output US$0.15（每 1M tokens），Angel User Trial Price 目前係 $0，' +
+      '即係試用期內免費；試用期完可能開始收費，申請／使用前請核實收費，唔再免費就停，唔好綁卡。' +
+      '唔好傳私人或者兒童敏感資料相片，只傳詞表／默書紙相。' },
   gemini: { label: 'Google Gemini（免費、唔綁卡，推薦）', name: 'Google Gemini',
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash',
     note: '去 aistudio.google.com/apikey 用 Google 帳戶申請，免費額度唔使綁卡。免費版內容可能俾 Google 用嚟改進產品，唔好傳敏感相。模型名以 AI Studio 顯示為準，可改。' },
@@ -673,6 +680,7 @@ var BYOK_PRESETS = {
 };
 function presetForEndpoint(endpoint) {
   endpoint = String(endpoint || '');
+  if (endpoint.indexOf('agnes-ai.com') >= 0) return 'agnes';
   if (endpoint.indexOf('generativelanguage.googleapis.com') >= 0) return 'gemini';
   if (endpoint.indexOf('api.groq.com') >= 0) return 'groq';
   if (endpoint.indexOf('api.openai.com') >= 0) return 'openai';
@@ -723,7 +731,7 @@ function byokChat(cfg, messages, maxTokens) {
   }).catch(function (err) {
     if (timer) clearTimeout(timer);
     if (err && err.name === 'AbortError') throw new Error('等太耐冇回覆（超過 60 秒）。請檢查網絡再試，或者改用人手入詞。');
-    if (err instanceof TypeError) throw new Error('連唔到 AI 供應商。可能係：冇網絡、endpoint 網址打錯，或者呢間供應商唔支援瀏覽器直連（CORS）。請去「我的 → AI Key」撳「測試連線」檢查，或者換 Gemini／Groq 呢啲支援直連嘅免費供應商。');
+    if (err instanceof TypeError) throw new Error('連唔到 AI 供應商。可能係：冇網絡、endpoint 網址打錯，或者呢間供應商唔支援瀏覽器直連（CORS）。請去「我的 → AI Key」撳「測試連線」檢查，或者換 Agnes／Gemini／Groq 呢啲支援瀏覽器直連嘅供應商。');
     throw err;
   });
 }
@@ -1579,7 +1587,7 @@ VIEWS.grade = function (root, p) {
       stage.innerHTML = '<img class="photo" src="' + dataUrl + '" alt="手寫默書相">' +
         '<div class="checkrow"><input type="checkbox" id="gConsent" style="width:28px;height:28px">' +
         '<div class="grow"><strong>我同意將呢張相傳去我設定嘅 AI 供應商辨識手寫</strong>' +
-        '<div class="muted small">唔同意就用人手改卷，唔會傳相。' + (hasKey ? '' : '（⚠️ 未設定 AI Key，辨識用唔到）') + '</div></div></div>' +
+        '<div class="muted small">只傳呢張手寫默書相去你設定嘅供應商（例如 Agnes AI）；唔好傳私人或者兒童敏感資料相片。唔同意就用人手改卷，唔會傳相。' + (hasKey ? '' : '（⚠️ 未設定 AI Key，辨識用唔到）') + '</div></div></div>' +
         (hasKey ? '' : '<button class="btn ghost block" id="gGoKey" style="margin-bottom:10px">去設定 AI Key（免費）</button>') +
         '<button class="btn block" id="gAI">用自備 AI Key 辨識</button><p id="gStatus" class="muted"></p>';
       var ggk = $('#gGoKey', stage); if (ggk) ggk.onclick = goByokSettings;
@@ -2063,7 +2071,7 @@ VIEWS.me = function (root) {
     '<label class="toggle"><input type="checkbox" id="setToneColor" ' + (st.toneColor ? 'checked' : '') + '><i></i></label></div>' +
     '<button class="btn block" id="saveSettings" style="margin-top:12px">儲存設定</button></div>' +
     '<div class="card" id="byokCard"><h3 style="margin-top:0">AI Key（影相 OCR 要用）</h3>' +
-    '<p class="muted small">一步步嚟：1️⃣ 撳「＋ 加 AI Key」→ 2️⃣ 揀供應商（推薦 Google Gemini，免費唔綁卡）→ ' +
+    '<p class="muted small">一步步嚟：1️⃣ 撳「＋ 加 AI Key」→ 2️⃣ 揀供應商（預設 Agnes AI，試用期 $0 唔綁卡；或者 Google Gemini 免費唔綁卡）→ ' +
     '3️⃣ 貼上 Key（自動儲存，會顯示「已儲存 ✓」）→ 4️⃣ 撳「測試連線」見到成功 → 5️⃣ 去影相 OCR。<br>' +
     'Key 只存呢部裝置呢個瀏覽器／主畫面 App 入面，匯出備份會剔除；喺 Safari 入嘅 Key，主畫面 App 要另外入一次（兩邊儲存分開）。' +
     '費用同額度跟你揀嘅供應商，申請前請核實收費，唔好俾人推付費升級。冇 Key 時手動入詞同人手改卷照用。</p>' +
@@ -2145,7 +2153,7 @@ VIEWS.me = function (root) {
   $('#addByok', root).onclick = function () {
     if ((st.byok || []).length >= 5) { toast('最多 5 個 AI Key'); return; }
     if (!st.byok) st.byok = [];
-    st.byok.push({ name: BYOK_PRESETS.gemini.name, endpoint: BYOK_PRESETS.gemini.endpoint, model: BYOK_PRESETS.gemini.model, key: '' });
+    st.byok.push({ name: BYOK_PRESETS.agnes.name, endpoint: BYOK_PRESETS.agnes.endpoint, model: BYOK_PRESETS.agnes.model, key: '' });
     save(); renderByok(root);
   };
   $('#exportBtn', root).onclick = function () {
@@ -2248,9 +2256,10 @@ function renderByok(root) {
   var byok = S.settings.byok;
   if (!byok.length) {
     list.innerHTML = '<div class="card warm" style="margin:8px 0"><strong>未設定 AI Key</strong>' +
-      '<p class="small" style="margin:.4em 0">影相 OCR 要有 AI Key 先識別到。推薦免費唔綁卡：<br>' +
-      '1️⃣ Google Gemini：去 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> 申請<br>' +
-      '2️⃣ Groq：去 <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> 申請<br>' +
+      '<p class="small" style="margin:.4em 0">影相 OCR 要有 AI Key 先識別到。唔綁卡選擇：<br>' +
+      '1\uFE0F\u20E3 Agnes AI：去 <a href="https://platform.agnes-ai.com" target="_blank" rel="noopener">platform.agnes-ai.com</a> 申請（agnes-3.0-flash 識睇相，試用期 $0，完咗可能收費）<br>' +
+      '2️⃣ Google Gemini：去 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> 申請<br>' +
+      '2️⃣ Groq：去 <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> 申請（免費額度）<br>' +
       '申請前請核實收費同免費額度。攞到 Key 之後撳下面「＋ 加 AI Key」，揀供應商、貼上 Key 就自動儲存。</p></div>';
     return;
   }
@@ -2292,7 +2301,9 @@ function renderByok(root) {
       if (sel.value !== 'custom') {
         $('[data-bk-endpoint="' + i + '"]', list).value = pr.endpoint;
         $('[data-bk-model="' + i + '"]', list).value = pr.model;
-        if (!$('[data-bk-name="' + i + '"]', list).value.trim()) $('[data-bk-name="' + i + '"]', list).value = pr.name;
+        var curName = $('[data-bk-name="' + i + '"]', list).value.trim();
+        var presetNames = Object.keys(BYOK_PRESETS).map(function (pk) { return BYOK_PRESETS[pk].name; });
+        if (!curName || presetNames.indexOf(curName) >= 0) $('[data-bk-name="' + i + '"]', list).value = pr.name;
       }
       $('[data-bk-note="' + i + '"]', list).textContent = pr.note;
       autoSave(i);

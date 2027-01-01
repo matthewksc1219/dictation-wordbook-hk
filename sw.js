@@ -1,5 +1,5 @@
 /* Service worker: cache the app shell for offline basics. First open needs network. */
-var CACHE = 'dwbhk-v1.0.1';
+var CACHE = 'dwbhk-v1.0.2';
 var ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'version.json', 'icon.svg',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/core.js', 'js/data.js', 'js/strokes.js', 'js/app.js',
