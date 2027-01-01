@@ -4,7 +4,7 @@
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA, TPL = window.DWB_TEMPLATES || { ALL: [] };
 var CLS = window.DWB_CLASSIFY || null, PSG = window.DWB_PASSAGE || { PASSAGES: [] };
-var VERSION = '1.0.9';
+var VERSION = '1.0.10';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -379,7 +379,7 @@ VIEWS.home = function (root) {
       (todayTask.demo ? '<span class="badge soft">' + esc(t('demo')) + '</span>' : '') +
       '<div class="row" style="align-items:center"><div><h2 style="margin:.3em 0;font-size:1.5rem">' + esc(todayTask.title) + '</h2>' +
       '<div class="muted">' + esc(fmtDate(todayTask.date)) + (plan.daysLeft === 0 ? ' · 就係今日' : plan.daysLeft > 0 ? ' · 仲有 ' + plan.daysLeft + ' 日' : ' · 已過期，可改日期') +
-      ' · ' + todayTask.items.length + ' 個詞彙' +
+      ' · ' + todayTask.items.length + ' 個詞' +
       (todayTask.lastScore != null ? ' · 上次得分 ' + todayTask.lastScore : '') + '</div></div>' +
       '<div class="noflex">' + LAMB_SVG + '</div></div>' +
       '<div class="row" style="margin-top:12px"><button class="btn" id="todayDict">✏️ ' + esc(t('startDict')) + '</button>' +
@@ -2021,7 +2021,19 @@ VIEWS.dictate = function (root, p) {
     logActivity('dictation', task.title + ' ' + score);
     addStars(5 + right, '默書完成');
     save();
-    go('score', { taskId: task.id, results: results, score: score });
+    if (S.settings.dictMode === 'type') {
+      /* typing: auto-marked already, straight to result + comment */
+      go('score', { taskId: task.id, results: results, score: score });
+    } else {
+      var m = modal('<h2 style="text-align:center">默完喇！點批改？</h2>' +
+        '<p class="muted" style="text-align:center">揀一個，唔使去設定搵。</p>' +
+        '<button class="btn block" id="amSelf" style="font-size:1.15rem;padding:16px;margin:8px 0">✅ 睇批改結果（逐字自評）</button>' +
+        '<button class="btn teal block" id="amPhoto" style="font-size:1.15rem;padding:16px;margin:8px 0">📷 影相批改（手寫相）</button>' +
+        '<button class="btn ghost block" id="amParent" style="font-size:1.15rem;padding:16px;margin:8px 0">👨‍👩‍👧 家長逐字批改</button>');
+      $('#amSelf', m).onclick = function () { closeModal(); go('score', { taskId: task.id, results: results, score: score }); };
+      $('#amPhoto', m).onclick = function () { closeModal(); go('grade', { taskId: task.id }); };
+      $('#amParent', m).onclick = function () { closeModal(); go('grade', { taskId: task.id, manual: true }); };
+    }
   }
   var neededLangs = [];
   items.forEach(function (it) {
