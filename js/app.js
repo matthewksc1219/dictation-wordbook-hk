@@ -4,7 +4,7 @@
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA, TPL = window.DWB_TEMPLATES || { ALL: [] };
 var CLS = window.DWB_CLASSIFY || null, PSG = window.DWB_PASSAGE || { PASSAGES: [] };
-var VERSION = '1.0.8';
+var VERSION = '1.0.9';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -344,6 +344,7 @@ VIEWS.home = function (root) {
       '<div class="entry" data-elder="photo"><span class="ic">📷</span>2. 影相入詞<div class="muted small">影學校詞表（要 Key，可叫仔女幫手入一次）</div></div>' +
       '<div class="entry" data-elder="dictate"><span class="ic">✏️</span>3. 開始默書<div class="muted small">' +
         (todayTask ? esc(todayTask.title) + ' · ' + esc(fmtDate(todayTask.date)) : '未有任務，先揀範本') + '</div></div></div>' +
+      '<button class="btn teal block" id="elderGuide" style="font-size:1.3rem;padding:16px;margin:10px 0">🧭 新手引導／唔識點算（撳呢度）</button>' +
       '<div class="row"><button class="btn ghost" id="elderHelp">🆘 唔識點算</button>' +
       '<button class="btn ghost" id="elderOff">返去一般版面</button></div>' +
       '<p class="privacy-line">資料只存呢部裝置，離線都用到範本同默書，冇廣告唔彈付費。</p>';
@@ -356,10 +357,13 @@ VIEWS.home = function (root) {
       };
     });
     $('#elderHelp', root).onclick = function () { elderHelp(); };
+    var eg = $('#elderGuide', root); if (eg) eg.onclick = function () { helpModal(); };
     $('#elderOff', root).onclick = function () { S.settings.elder = false; save(); render(); };
     return;
   }
-  var html = '<h2>' + esc(greeting()) + '，' + esc(t('ready')) + '</h2>';
+  var html = '<h2>' + esc(greeting()) + '，' + esc(t('ready')) + '</h2>' +
+    '<button class="btn teal block" id="homeGuide" style="font-size:1.25rem;padding:16px;margin:8px 0 12px">' +
+    '🧭 新手引導／唔識點算（撳呢度）</button>';
   if (!S.settings.guideSeen) {
     html += '<div class="card warm guide-card"><strong>👋 第一次用？三步開始默書</strong>' +
       '<p class="small" style="margin:.4em 0">1. 揀預設範本（唔使入 Key）或影相入詞 → 2. 預覽詞表 → 3. 開始默書。唔使先入設定。</p>' +
@@ -498,6 +502,7 @@ VIEWS.home = function (root) {
   $$('[data-tool]', root).forEach(function (b) { b.onclick = function () { go(b.dataset.tool); }; });
   var wb = $('#wrongBtn', root); if (wb) wb.onclick = function () { go('wrong'); };
   var et = $('#emptyTpl', root); if (et) et.onclick = function () { go('templates'); };
+  var hg = $('#homeGuide', root); if (hg) hg.onclick = function () { helpModal(); };
   var gg = $('#guideGo', root);
   if (gg) gg.onclick = function () { S.settings.guideSeen = true; save(); go('templates'); };
   var ge = $('#guideElder', root);
@@ -3402,6 +3407,7 @@ function guideAfterRender() {
   fab.style.cssText = 'position:fixed;right:12px;bottom:84px;z-index:40;box-shadow:0 4px 14px rgba(0,0,0,.18)';
   fab.onclick = helpModal;
   app.appendChild(fab);
+  var mg = document.getElementById('meGuide'); if (mg) mg.onclick = helpModal;
   if (!S.settings.tipsSeen) S.settings.tipsSeen = {};
   var tip = { templates: '小提示：撳範本卡可以預覽詞語，唔使入 Key 就用到。',
     passage: '小提示：範文可以逐句聽寫、背默或者填空默。',
@@ -3735,6 +3741,8 @@ VIEWS.me = function (root) {
   var causeCount = {};
   S.wrong.filter(function (w) { return w.profile === S.activeProfile; }).forEach(function (w) { causeCount[w.cause] = (causeCount[w.cause] || 0) + 1; });
   var html = '<h2>' + esc(t('me')) + '</h2>' +
+    '<button class="btn teal block" id="meGuide" style="font-size:1.2rem;padding:14px;margin:8px 0 12px">' +
+    '🧭 新手引導／唔識點算（撳呢度）</button>' +
     '<div class="card warm"><div class="row" style="align-items:center"><div class="noflex">' + LAMB_SVG + '</div>' +
     '<div><strong style="font-size:1.2rem">' + esc(profile().name) + '</strong>' +
     '<div>⭐ ' + S.stars + ' 粒星' + (S.badges.length ? ' · 徽章 ' + S.badges.length + ' 個' : '') + '</div>' +
