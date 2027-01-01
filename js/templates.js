@@ -241,5 +241,247 @@ window.DWB_TEMPLATES = (function () {
       ['和諧','héxié','wo4 haai4','和諧校園。'],['燦爛','cànlàn','caan3 laan6','燦爛陽光。'],
       ['遼闊','liáokuò','liu4 fut3','遼闊草原。'],['珍貴','zhēnguì','zan1 gwai3','珍貴回憶。']])
   ];
-  return { ZH: ZH, EN: EN, PY: PY, ALL: ZH.concat(EN).concat(PY) };
+  /* v1.0.6 expansion: more lessons per grade, local themes, sentence packs.
+     Original selection/examples, EDB-stage reference only. */
+  var ZH2 = [
+    zh('zh-p1-colours',1,'顏色形狀','基礎',[
+      ['紅色','hóngsè','hung4 sik1','紅色花很美。'],['藍色','lánsè','laam4 sik1','藍色天空。'],
+      ['綠色','lǜsè','luk6 sik1','綠色樹葉。'],['黃色','huángsè','wong4 sik1','黃色香蕉。'],
+      ['圓形','yuánxíng','jyun4 jing4','圓形月亮。'],['方形','fāngxíng','fong1 jing4','方形盒子。'],
+      ['大小','dàxiǎo','daai6 siu2','比一比大小。'],['長短','chángduǎn','coeng4 dyun2','繩子有長短。'],
+      ['顏色','yánsè','ngaan4 sik1','我喜歡這顏色。'],['圖畫','túhuà','tou4 waa2','畫一幅圖畫。']]),
+    zh('zh-p1-body',1,'身體動作','基礎',[
+      ['眼睛','yǎnjing','ngaan5 zing1','眼睛看東西。'],['耳朵','ěrduo','ji5 do2','耳朵聽聲音。'],
+      ['嘴巴','zuǐba','zeoi2 baa1','嘴巴說話。'],['雙手','shuāngshǒu','soeng1 sau2','雙手拍掌。'],
+      ['走路','zǒulù','zau2 lou6','慢慢走路。'],['跑步','pǎobù','paau2 bou6','去操場跑步。'],
+      ['跳繩','tiàoshéng','tiu3 sing2','一起跳繩。'],['洗手','xǐshǒu','sai2 sau2','吃飯前洗手。'],
+      ['刷牙','shuāyá','caat3 ngaa4','早晚刷牙。'],['睡覺','shuìjiào','seoi6 gaau3','早點睡覺。']]),
+    zh('zh-p1-festival',1,'節日快樂','基礎',[
+      ['新年','xīnnián','san1 nin4','新年快樂。'],['紅包','hóngbāo','hung4 baau1','收到紅包。'],
+      ['月餅','yuèbǐng','jyut6 beng2','中秋吃月餅。'],['燈籠','dēnglong','dang1 lung4','提著燈籠。'],
+      ['聖誕','shèngdàn','sing3 daan3','聖誕快樂。'],['禮物','lǐwù','lai5 mat6','收到禮物。'],
+      ['生日','shēngrì','saang1 jat6','生日蛋糕。'],['蛋糕','dàngāo','daan6 gou1','吃蛋糕。'],
+      ['快樂','kuàilè','faai3 lok6','快樂唱歌。'],['祝福','zhùfú','zuk1 fuk1','送上祝福。']]),
+    zh('zh-p2-transport',2,'交通出行','基礎',[
+      ['巴士','bāshì','baa1 si6','乘巴士上學。'],['地鐵','dìtiě','dei6 tit3','坐地鐵回家。'],
+      ['渡輪','dùlún','dou6 leon4','渡輪過海。'],['電車','diànchē','din6 ce1','電車慢慢行。'],
+      ['馬路','mǎlù','maa5 lou6','過馬路小心。'],['紅綠燈','hónglǜdēng','hung4 luk6 dang1','看紅綠燈。'],
+      ['車站','chēzhàn','ce1 zaam6','在車站等車。'],['安全','ānquán','on1 cyun4','注意安全。'],
+      ['乘客','chéngkè','sing4 haak3','乘客上車。'],['司機','sījī','si1 gei1','司機開車。']]),
+    zh('zh-p2-community',2,'社區人物','進階',[
+      ['鄰居','línjū','leon4 geoi1','鄰居很友善。'],['街市','jiēshì','gaai1 si5','去街市買菜。'],
+      ['公園','gōngyuán','gung1 jyun2','公園玩耍。'],['圖書館','túshūguǎn','tou4 syu1 gun2','去圖書館看書。'],
+      ['醫院','yīyuàn','ji1 jyun2','醫院看病。'],['警察','jǐngchá','ging2 caat3','警察幫忙。'],
+      ['消防員','xiāofángyuán','siu1 fong4 jyun4','消防員救火。'],['郵差','yóuchāi','jau4 caai1','郵差送信。'],
+      ['清潔','qīngjié','cing1 git3','保持清潔。'],['幫助','bāngzhù','bong1 zo6','幫助別人。']]),
+    zh('zh-p2-festival',2,'節日習俗','進階',[
+      ['農曆','nónglì','nung4 lik6','農曆新年。'],['春聯','chūnlián','ceon1 lyun4','貼春聯。'],
+      ['拜年','bàinián','baai3 nin4','去拜年。'],['團圓','tuányuán','tyun4 jyun4','一家團圓。'],
+      ['賞月','shǎngyuè','soeng2 jyut6','中秋賞月。'],['龍舟','lóngzhōu','lung4 zau1','划龍舟。'],
+      ['粽子','zòngzi','zung2 zi2','吃粽子。'],['清明','qīngmíng','cing1 ming4','清明掃墓。'],
+      ['重陽','chóngyáng','cung4 joeng4','重陽登高。'],['習俗','xísú','zaap6 zuk6','認識習俗。']]),
+    zh('zh-p3-animals',3,'動物世界','進階',[
+      ['熊貓','xióngmāo','hung4 maau1','熊貓吃竹子。'],['海豚','hǎitún','hoi2 tyun4','海豚游泳。'],
+      ['蝴蝶','húdié','wu4 dip6','蝴蝶飛舞。'],['蜜蜂','mìfēng','mat6 fung1','蜜蜂採蜜。'],
+      ['烏龜','wūguī','wu1 gwai1','烏龜慢慢爬。'],['老虎','lǎohǔ','lou5 fu2','老虎很威風。'],
+      ['大象','dàxiàng','daai6 zoeng6','大象鼻子長。'],['猴子','hóuzi','hau4 zi2','猴子爬樹。'],
+      ['保護','bǎohù','bou2 wu6','保護動物。'],['棲息','qīxī','cai1 sik1','動物棲息地。']]),
+    zh('zh-p3-green',3,'環保生活','進階',[
+      ['回收','huíshōu','wui4 sau1','回收膠樽。'],['節約','jiéyuē','zit3 joek3','節約用水。'],
+      ['垃圾','lājī','laap6 saap3','垃圾分類。'],['分類','fēnlèi','fan1 leoi6','分類回收。'],
+      ['種植','zhòngzhí','zung3 zik6','種植樹苗。'],['空氣','kōngqì','hung1 hei3','空氣清新。'],
+      ['海洋','hǎiyáng','hoi2 joeng4','保護海洋。'],['節能','jiénéng','zit3 nang4','節能減排。'],
+      ['重用','chóngyòng','cung4 jung6','重用袋子。'],['珍惜','zhēnxī','zan1 sik1','珍惜資源。']]),
+    zh('zh-p3-reading',3,'閱讀故事','進階',[
+      ['故事','gùshi','gu3 si6','聽故事。'],['圖書','túshū','tou4 syu1','看圖書。'],
+      ['作者','zuòzhě','zok3 ze2','作者寫書。'],['主角','zhǔjué','zyu2 gok3','故事主角。'],
+      ['情節','qíngjié','cing4 zit3','情節有趣。'],['結局','jiéjú','git3 guk6','結局圓滿。'],
+      ['想像','xiǎngxiàng','soeng2 zoeng6','發揮想像。'],['詞語','cíyǔ','ci4 jyu5','學習詞語。'],
+      ['句子','jùzi','geoi3 zi2','寫句子。'],['段落','duànluò','dyun6 lok6','分段落。']]),
+    zh('zh-p4-science',4,'科學探索','進階',[
+      ['實驗','shíyàn','sat6 jim6','做實驗。'],['觀察','guānchá','gun1 caat3','仔細觀察。'],
+      ['發現','fāxiàn','faat3 jin6','新發現。'],['植物','zhíwù','zik6 mat6','植物生長。'],
+      ['種子','zhǒngzi','zung2 zi2','種子發芽。'],['陽光','yángguāng','joeng4 gwong1','陽光照耀。'],
+      ['雨水','yǔshuǐ','jyu5 seoi2','雨水滋潤。'],['磁鐵','cítiě','ci4 tit3','磁鐵吸鐵。'],
+      ['溫度','wēndù','wan1 dou6','量溫度。'],['記錄','jìlù','gei3 luk6','記錄結果。']]),
+    zh('zh-p4-sport',4,'運動健康','進階',[
+      ['運動','yùndòng','wan6 dung6','天天運動。'],['足球','zúqiú','zuk1 kau4','踢足球。'],
+      ['游泳','yóuyǒng','jau4 wing6','學游泳。'],['比賽','bǐsài','bei2 coi3','參加比賽。'],
+      ['團隊','tuánduì','tyun4 deoi2','團隊合作。'],['健康','jiànkāng','gin6 hong1','身體健康。'],
+      ['休息','xiūxi','jau1 sik1','適當休息。'],['營養','yíngyǎng','jing4 joeng5','營養均衡。'],
+      ['堅持','jiānchí','gin1 ci4','堅持練習。'],['勝利','shènglì','sing3 lei6','取得勝利。']]),
+    zh('zh-p4-hk',4,'家鄉香港','進階',[
+      ['維港','wéigǎng','wai4 gong2','維港夜景。'],['山頂','shāndǐng','saan1 deng2','去山頂。'],
+      ['離島','lídǎo','lei4 dou2','遊離島。'],['漁村','yúcūn','jyu4 cyun1','大澳漁村。'],
+      ['茶餐廳','chácāntīng','caa4 caan1 teng1','茶餐廳早餐。'],['夜市','yèshì','je6 si5','逛夜市。'],
+      ['高樓','gāolóu','gou1 lau4','高樓林立。'],['海旁','hǎipáng','hoi2 pong4','海旁散步。'],
+      ['節慶','jiéqìng','zit3 hing3','節慶活動。'],['歸屬','guīshǔ','gwai1 suk6','歸屬感。']]),
+    zh('zh-p5-history',5,'歷史人物','挑戰',[
+      ['歷史','lìshǐ','lik6 si2','認識歷史。'],['古代','gǔdài','gu2 doi6','古代生活。'],
+      ['皇帝','huángdì','wong4 dai3','皇帝治國。'],['將軍','jiāngjūn','zoeng1 gwan1','將軍領兵。'],
+      ['詩人','shīrén','si1 jan4','唐代詩人。'],['發明','fāmíng','faat3 ming4','偉大發明。'],
+      ['航海','hánghǎi','hong4 hoi2','航海遠行。'],['遺產','yíchǎn','wai4 caan2','文化遺產。'],
+      ['紀念','jìniàn','gei2 nim6','紀念先賢。'],['傳承','chuánchéng','cyun4 sing4','傳承文化。']]),
+    zh('zh-p5-nature',5,'自然奧秘','挑戰',[
+      ['宇宙','yǔzhòu','jyu5 zau6','探索宇宙。'],['星球','xīngqiú','sing1 kau4','遙遠星球。'],
+      ['火山','huǒshān','fo2 saan1','火山爆發。'],['地震','dìzhèn','dei6 zan3','地震來臨。'],
+      ['潮汐','cháoxī','ciu4 zik6','潮汐漲退。'],['氣候','qìhòu','hei3 hau6','氣候變化。'],
+      ['生態','shēngtài','saang1 taai3','生態平衡。'],['物種','wùzhǒng','mat6 zung2','物種多樣。'],
+      ['奧秘','àomì','ou3 bei3','自然奧秘。'],['敬畏','jìngwèi','ging3 wai3','敬畏自然。']]),
+    zh('zh-p5-talk',5,'溝通表達','挑戰',[
+      ['表達','biǎodá','biu2 daat6','清楚表達。'],['聆聽','língtīng','ling4 ting1','用心聆聽。'],
+      ['討論','tǎolùn','tou2 leon6','小組討論。'],['意見','yìjiàn','ji3 gin3','發表意見。'],
+      ['說服','shuōfú','syut3 fuk6','說服別人。'],['禮貌','lǐmào','lai5 maau6','有禮貌。'],
+      ['尊重','zūnzhòng','zyun1 zung6','尊重差異。'],['合作','hézuò','hap6 zok3','合作完成。'],
+      ['分享','fēnxiǎng','fan1 hoeng2','分享心得。'],['回應','huíyìng','wui4 jing3','適當回應。']]),
+    zh('zh-p6-secondary',6,'升中準備','挑戰',[
+      ['升中','shēngzhōng','sing1 zung1','升中準備。'],['面試','miànshì','min6 si3','參加面試。'],
+      ['自律','zìlǜ','zi6 leot6','自律學習。'],['時間表','shíjiānbiǎo','si4 gaan3 biu2','編時間表。'],
+      ['目標','mùbiāo','muk6 biu1','訂立目標。'],['壓力','yālì','aat3 lik6','面對壓力。'],
+      ['適應','shìyìng','sik1 jing3','適應新校。'],['獨立','dúlì','duk6 laap6','獨立思考。'],
+      ['求助','qiúzhù','kau4 zo6','懂得求助。'],['自信','zìxìn','zi6 seon3','充滿自信。']]),
+    zh('zh-p6-world',6,'全球視野','挑戰',[
+      ['全球','quánqiú','cyun4 kau4','全球村。'],['國家','guójiā','gwok3 gaa1','不同國家。'],
+      ['語言','yǔyán','jyu5 jin4','多種語言。'],['交流','jiāoliú','gaau1 lau4','文化交流。'],
+      ['和平','hépíng','wo4 ping4','世界和平。'],['貧困','pínkùn','pan4 kwan3','消除貧困。'],
+      ['教育','jiàoyù','gaau3 juk6','教育機會。'],['科技','kējì','fo1 gei6','科技發展。'],
+      ['責任','zérèn','zaak3 jam6','全球責任。'],['未來','wèilái','mei6 loi4','展望未來。']]),
+    zh('zh-p6-virtue',6,'品德情意','挑戰',[
+      ['誠信','chéngxìn','sing4 seon3','誠信待人。'],['寬容','kuānróng','fun1 jung4','寬容別人。'],
+      ['感恩','gǎnēn','gam2 jan1','心懷感恩。'],['謙遜','qiānxùn','him1 seon3','謙遜學習。'],
+      ['堅毅','jiānyì','gin1 ngai6','堅毅不屈。'],['同理心','tónglǐxīn','tung4 lei5 sam1','同理心。'],
+      ['公義','gōngyì','gung1 ji6','追求公義。'],['珍惜','zhēnxī','zan1 sik1','珍惜友誼。'],
+      ['反思','fǎnsī','faan2 si1','反思行為。'],['成長','chéngzhǎng','sing4 zoeng2','快樂成長。']])
+  ];
+  var EN2 = [
+    en('en-p1-colours',1,'Colours & Shapes 顏色形狀','基礎',[
+      ['red','/red/','紅色','The apple is red.','蘋果是紅色的。'],['blue','/bluː/','藍色','The sky is blue.','天空是藍色的。'],
+      ['green','/ɡriːn/','綠色','The leaf is green.','樹葉是綠色的。'],['yellow','/ˈjeləʊ/','黃色','The banana is yellow.','香蕉是黃色的。'],
+      ['circle','/ˈsɜːkəl/','圓形','Draw a circle.','畫一個圓形。'],['square','/skweə/','正方形','The box is a square.','盒子是正方形的。'],
+      ['big','/bɪɡ/','大的','It is a big dog.','這是一隻大狗。'],['small','/smɔːl/','小的','It is a small cat.','這是一隻小貓。'],
+      ['round','/raʊnd/','圓的','The moon is round.','月亮是圓的。'],['colour','/ˈkʌlə/','顏色','What colour is it?','它是什麼顏色？']]),
+    en('en-p2-clothes',2,'Clothes 衣服','基礎',[
+      ['shirt','/ʃɜːt/','恤衫','He wears a shirt.','他穿恤衫。'],['dress','/dres/','連身裙','She wears a dress.','她穿連身裙。'],
+      ['shoes','/ʃuːz/','鞋','My shoes are new.','我的鞋是新的。'],['hat','/hæt/','帽','Wear a hat.','戴帽子。'],
+      ['coat','/kəʊt/','外套','Put on your coat.','穿上外套。'],['skirt','/skɜːt/','裙','The skirt is pink.','裙子是粉紅色的。'],
+      ['socks','/sɒks/','襪','Wear clean socks.','穿乾淨的襪。'],['gloves','/ɡlʌvz/','手套','Gloves keep hands warm.','手套保暖。'],
+      ['uniform','/ˈjuːnɪfɔːm/','校服','We wear a uniform.','我們穿校服。'],['jacket','/ˈdʒækɪt/','外套','His jacket is blue.','他的外套是藍色的。']]),
+    en('en-p3-transport',3,'Transport 交通','進階',[
+      ['bus','/bʌs/','巴士','We take the bus.','我們乘巴士。'],['train','/treɪn/','火車','The train is fast.','火車很快。'],
+      ['ferry','/ˈferi/','渡輪','The ferry crosses the harbour.','渡輪橫渡海港。'],['tram','/træm/','電車','The tram is slow.','電車很慢。'],
+      ['taxi','/ˈtæksi/','的士','Call a taxi.','叫一輛的士。'],['bicycle','/ˈbaɪsɪkəl/','單車','Ride a bicycle.','騎單車。'],
+      ['station','/ˈsteɪʃən/','車站','Wait at the station.','在車站等候。'],['ticket','/ˈtɪkɪt/','車票','Buy a ticket.','買車票。'],
+      ['driver','/ˈdraɪvə/','司機','The driver is careful.','司機很小心。'],['journey','/ˈdʒɜːni/','旅程','Have a safe journey.','旅途平安。']]),
+    en('en-p4-festivals',4,'Festivals 節日','進階',[
+      ['festival','/ˈfestɪvəl/','節日','It is a happy festival.','這是快樂的節日。'],['lantern','/ˈlæntən/','燈籠','Carry a lantern.','提著燈籠。'],
+      ['mooncake','/ˈmuːnkeɪk/','月餅','Eat a mooncake.','吃月餅。'],['gift','/ɡɪft/','禮物','I got a gift.','我收到禮物。'],
+      ['celebrate','/ˈselɪbreɪt/','慶祝','We celebrate together.','我們一起慶祝。'],['tradition','/trəˈdɪʃən/','傳統','It is a tradition.','這是傳統。'],
+      ['parade','/pəˈreɪd/','巡遊','Watch the parade.','看巡遊。'],['fireworks','/ˈfaɪəwɜːks/','煙花','Fireworks are bright.','煙花很亮。'],
+      ['family','/ˈfæməli/','家庭','Family comes first.','家庭最重要。'],['wish','/wɪʃ/','祝願','Make a wish.','許個願。']]),
+    en('en-p5-environment',5,'Environment 環保','挑戰',[
+      ['recycle','/ˌriːˈsaɪkəl/','回收','Recycle plastic bottles.','回收膠樽。'],['pollution','/pəˈluːʃən/','污染','Stop pollution.','停止污染。'],
+      ['energy','/ˈenədʒi/','能源','Save energy.','節約能源。'],['plastic','/ˈplæstɪk/','塑膠','Use less plastic.','少用塑膠。'],
+      ['ocean','/ˈəʊʃən/','海洋','Protect the ocean.','保護海洋。'],['forest','/ˈfɒrɪst/','森林','Trees grow in the forest.','樹在森林生長。'],
+      ['climate','/ˈklaɪmət/','氣候','The climate is changing.','氣候正在變化。'],['waste','/weɪst/','廢物','Do not waste food.','不要浪費食物。'],
+      ['clean','/kliːn/','清潔','Keep the park clean.','保持公園清潔。'],['future','/ˈfjuːtʃə/','未來','Protect our future.','保護我們的未來。']]),
+    en('en-p6-technology',6,'Technology 科技','挑戰',[
+      ['computer','/kəmˈpjuːtə/','電腦','Use a computer.','使用電腦。'],['internet','/ˈɪntənet/','互聯網','Search on the internet.','在互聯網搜尋。'],
+      ['robot','/ˈrəʊbɒt/','機械人','The robot can walk.','機械人會走路。'],['screen','/skriːn/','屏幕','Look at the screen.','看屏幕。'],
+      ['password','/ˈpɑːswɜːd/','密碼','Keep your password safe.','保管好密碼。'],['online','/ˌɒnˈlaɪn/','網上','Learn online.','網上學習。'],
+      ['invent','/ɪnˈvent/','發明','Invent something new.','發明新東西。'],['machine','/məˈʃiːn/','機器','The machine works well.','機器運作良好。'],
+      ['digital','/ˈdɪdʒɪtəl/','數碼','Digital tools help us.','數碼工具幫助我們。'],['safe','/seɪf/','安全','Stay safe online.','網上保持安全。']])
+  ];
+  var PY2 = [
+    py('py-finals2',3,'複韻母 ai ei ao ou','進階',[
+      ['白雲','báiyún','baak6 wan4','白雲飄飄。'],['飛機','fēijī','fei1 gei1','飛機起飛。'],
+      ['高山','gāoshān','gou1 saan1','高山流水。'],['口袋','kǒudài','hau2 doi2','口袋裡。'],
+      ['開心','kāixīn','hoi1 sam1','開心學習。'],['妹妹','mèimei','mui6 mui6','妹妹笑了。'],
+      ['老師','lǎoshī','lou5 si1','老師好。'],['朋友','péngyou','pang4 jau5','好朋友。'],
+      ['海邊','hǎibiān','hoi2 bin1','去海邊。'],['回家','huíjiā','wui4 gaa1','回家去。']]),
+    py('py-nasal',4,'前後鼻音 an ang en eng','進階',[
+      ['安全','ānquán','on1 cyun4','注意安全。'],['陽光','yángguāng','joeng4 gwong1','陽光燦爛。'],
+      ['認真','rènzhēn','jing6 zan1','認真學習。'],['聲音','shēngyīn','sing1 jam1','聲音好聽。'],
+      ['藍天','lántiān','laam4 tin1','藍天白雲。'],['長江','chángjiāng','coeng4 gong1','長江流水。'],
+      ['森林','sēnlín','sam1 lam4','森林茂密。'],['燈光','dēngguāng','dang1 gwong1','燈光亮。'],
+      ['新年','xīnnián','san1 nin4','新年快樂。'],['星星','xīngxing','sing1 sing1','星星閃。']]),
+    py('py-whole',4,'整體認讀音節','進階',[
+      ['知識','zhīshi','zi1 sik1','學習知識。'],['吃飯','chīfàn','hek3 faan6','一起吃飯。'],
+      ['詩歌','shīgē','si1 go1','讀詩歌。'],['日子','rìzi','jat6 zi2','好日子。'],
+      ['自己','zìjǐ','zi6 gei2','靠自己。'],['詞語','cíyǔ','ci4 jyu5','學詞語。'],
+      ['思想','sīxiǎng','si1 soeng2','思想進步。'],['衣服','yīfu','ji1 fuk6','穿衣服。'],
+      ['烏雲','wūyún','wu1 wan4','烏雲密布。'],['魚兒','yúér','jyu4 ji4','魚兒游泳。']]),
+    py('py-light',5,'輕聲同變調','挑戰',[
+      ['媽媽','māma','maa1 maa1','媽媽笑了。'],['爸爸','bàba','baa4 baa1','爸爸回來。'],
+      ['我們','wǒmen','ngo5 mun4','我們一起。'],['朋友','péngyou','pang4 jau5','好朋友。'],
+      ['喜歡','xǐhuan','hei2 fun1','我喜歡。'],['知道','zhīdào','zi1 dou6','我知道。'],
+      ['東西','dōngxi','dung1 sai1','買東西。'],['休息','xiūxi','jau1 sik1','休息一下。'],
+      ['謝謝','xièxie','ze6 ze6','謝謝你。'],['再見','zàijiàn','zoi3 gin3','再見了。']])
+  ];
+  function sentZh(id, grade, theme, level, sents) {
+    var p = zh(id, grade, theme, level, sents.map(function (s) { return [s[0], s[1], s[2], s[3]]; }));
+    p.format = '句子默書'; p.title = 'P' + grade + ' 中文句子・' + theme; return p;
+  }
+  function sentEn(id, grade, theme, level, sents) {
+    var p = en(id, grade, theme, level, sents.map(function (s) { return [s[0], '', s[1], s[0], s[1]]; }));
+    p.format = '句子默書'; p.title = 'P' + grade + ' English Sentences・' + theme; return p;
+  }
+  var SENT = [
+    sentZh('sent-zh-p1',1,'學校生活','基礎',[
+      ['我去學校。','wǒ qù xuéxiào','ngo5 heoi3 hok6 haau6','句子默書'],['老師早安。','lǎoshī zǎoān','lou5 si1 zou2 on1','句子默書'],
+      ['我愛爸爸媽媽。','wǒ ài bàba māma','ngo5 oi3 baa4 baa1 maa1 maa1','句子默書'],['小貓在睡覺。','xiǎomāo zài shuìjiào','siu2 maau1 zoi6 seoi6 gaau3','句子默書'],
+      ['今天天氣好。','jīntiān tiānqì hǎo','gam1 tin1 tin1 hei3 hou2','句子默書'],['我們一起玩。','wǒmen yìqǐ wán','ngo5 mun4 jat1 hei2 waan2','句子默書']]),
+    sentZh('sent-zh-p3',3,'社區生活','進階',[
+      ['我們在公園裏玩耍。','wǒmen zài gōngyuán lǐ wánshuǎ','ngo5 mun4 zoi6 gung1 jyun2 leoi5 waan2 saa2','句子默書'],
+      ['媽媽帶我去圖書館看書。','māma dài wǒ qù túshūguǎn kànshū','maa1 maa1 daai3 ngo5 heoi3 tou4 syu1 gun2 hon3 syu1','句子默書'],
+      ['過馬路時要看紅綠燈。','guò mǎlù shí yào kàn hónglǜdēng','gwo3 maa5 lou6 si4 jiu3 hon3 hung4 luk6 dang1','句子默書'],
+      ['中秋節我們一起賞月。','zhōngqiūjié wǒmen yìqǐ shǎngyuè','zung1 cau1 zit3 ngo5 mun4 jat1 hei2 soeng2 jyut6','句子默書'],
+      ['小朋友要保護環境。','xiǎopéngyou yào bǎohù huánjìng','siu2 pang4 jau5 jiu3 bou2 wu6 waan4 ging2','句子默書'],
+      ['我喜歡和同學一起學習。','wǒ xǐhuan hé tóngxué yìqǐ xuéxí','ngo5 hei2 fun1 wo4 tung4 hok6 jat1 hei2 hok6 zaap6','句子默書']]),
+    sentZh('sent-zh-p5',5,'品格成長','挑戰',[
+      ['遇到困難時，我們要勇敢面對。','yùdào kùnnan shí, wǒmen yào yǒnggǎn miànduì','jyu6 dou3 kwan3 naan4 si4 ngo5 mun4 jiu3 jung5 gam2 min6 deoi3','句子默書'],
+      ['誠實是做人最重要的品格。','chéngshí shì zuòrén zuì zhòngyào de pǐngé','sing4 sat6 si6 zou6 jan4 zeoi3 zung6 jiu3 dik1 ban2 gaak3','句子默書'],
+      ['只要堅持練習，就一定會進步。','zhǐyào jiānchí liànxí, jiù yídìng huì jìnbù','zi2 jiu3 gin1 ci4 lin6 zaap6 zau6 jat1 ding6 wui5 zeon3 bou6','句子默書'],
+      ['我們應該珍惜身邊的每一個人。','wǒmen yīnggāi zhēnxī shēnbiān de měi yí gè rén','ngo5 mun4 jing1 goi1 zan1 sik1 san1 bin1 dik1 mui5 jat1 go3 jan4','句子默書'],
+      ['閱讀能讓我們認識更廣闊的世界。','yuèdú néng ràng wǒmen rènshi gèng guǎngkuò de shìjiè','jyut6 duk6 nang4 joeng6 ngo5 mun4 jing6 sik1 gang3 gwong2 fut3 dik1 sai3 gaai3','句子默書'],
+      ['保護環境是我們共同的責任。','bǎohù huánjìng shì wǒmen gòngtóng de zérèn','bou2 wu6 waan4 ging2 si6 ngo5 mun4 gung6 tung4 dik1 zaak3 jam6','句子默書']]),
+    sentEn('sent-en-p1',1,'School Life','基礎',[
+      ['I go to school.','我去學校。'],['This is my book.','這是我的書。'],
+      ['I love my family.','我愛我的家庭。'],['The cat is small.','貓很小。'],
+      ['We play together.','我們一起玩。'],['Good morning, teacher.','老師早安。']]),
+    sentEn('sent-en-p3',3,'Daily Life','進階',[
+      ['I eat breakfast at seven.','我七時吃早餐。'],['She reads a book every night.','她每晚看書。'],
+      ['We take the bus to school.','我們乘巴士上學。'],['The weather is sunny today.','今天天氣晴朗。'],
+      ['Please wash your hands.','請洗手。'],['My friend is kind and brave.','我的朋友友善又勇敢。']]),
+    sentEn('sent-en-p5',5,'Character & Future','挑戰',[
+      ['We should protect the environment together.','我們應一起保護環境。'],
+      ['Reading helps us learn new things.','閱讀幫助我們學習新事物。'],
+      ['Never give up when things are hard.','困難時永不放棄。'],
+      ['Technology can make our life easier.','科技可令生活更方便。'],
+      ['I want to be a teacher in the future.','我將來想做老師。'],
+      ['Honesty is very important in life.','誠實在生活中很重要。']])
+  ];
+
+  var ALL = ZH.concat(ZH2).concat(EN).concat(EN2).concat(PY).concat(PY2).concat(SENT);
+  /* Progress metadata: lesson order, term, suggested week, format tags. */
+  var counters = {};
+  ALL.forEach(function (p) {
+    if (!p.format) p.format = p.subject === 'py' ? '拼音默書' : (p.subject === 'en' ? '英文串字＋意思' : '詞語默書');
+    var key = p.subject + '|' + p.grade + '|' + (p.format === '句子默書' ? 'sent' : 'word');
+    counters[key] = (counters[key] || 0) + 1;
+    p.lesson = counters[key];
+  });
+  var totals = {};
+  ALL.forEach(function (p) {
+    var key = p.subject + '|' + p.grade + '|' + (p.format === '句子默書' ? 'sent' : 'word');
+    totals[key] = Math.max(totals[key] || 0, p.lesson);
+  });
+  ALL.forEach(function (p) {
+    var key = p.subject + '|' + p.grade + '|' + (p.format === '句子默書' ? 'sent' : 'word');
+    var half = Math.ceil(totals[key] / 2);
+    p.term = p.lesson <= half ? '上學期' : '下學期';
+    p.week = ((p.lesson - 1) % half) * 2 + 2;
+    p.listenOk = true;
+  });
+  return { ZH: ZH.concat(ZH2), EN: EN.concat(EN2), PY: PY.concat(PY2), SENT: SENT, ALL: ALL };
+
 })();
