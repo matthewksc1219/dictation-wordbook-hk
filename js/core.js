@@ -114,8 +114,66 @@
     if (copy.settings) { delete copy.settings.byok; }
     return copy;
   }
+  /* Backup reminder: due when never exported or >=14 days, unless snoozed. */
+  function backupStatus(lastBackupAt, snoozeUntil, today) {
+    var days = lastBackupAt ? diffDays(lastBackupAt, today) : null;
+    var snoozed = !!(snoozeUntil && snoozeUntil > today);
+    var due = !snoozed && (days == null || days >= 14);
+    return { due: due, days: days, snoozed: snoozed };
+  }
+  /* Local photo quality verdict from on-device stats (nothing uploaded). */
+  function imageQualityVerdict(stats) {
+    var issues = [];
+    if (!stats) return { ok: true, issues: issues };
+    /* White paper is naturally bright, so judge by dark-text presence and
+       washed-out shadows rather than raw brightness alone. */
+    if (stats.mean < 80) issues.push('相片太暗，開燈或者去光啲嘅地方重影會清楚啲');
+    if (stats.darkPct != null && stats.darkPct < 0.3 && stats.mean > 235 && stats.blurVar >= 25) issues.push('相片太光／過曝，字可能俾光洗走，避開直射光再影');
+    if (stats.clippedPct > 18) issues.push('有反光／過曝白位，可能洗走啲字，轉少少角度避開反光');
+    if (stats.p95 - stats.p1 < 60 && stats.mean >= 80) issues.push('對比太低，字同紙唔夠分明');
+    if (stats.blurVar < 25) issues.push('相片可能矇咗，拎穩部機、撳一下對焦再影');
+    return { ok: !issues.length, issues: issues };
+  }
+  /* Estimate text-line skew (degrees, clockwise positive) from dark-pixel
+     points by maximising row-projection variance. Estimate only. */
+  function estimateSkewAngle(points) {
+    if (!points || points.length < 80) return null;
+    var best = null, bestScore = -1;
+    for (var a = -10; a <= 10; a += 1) {
+      var rad = a * Math.PI / 180, sin = Math.sin(rad), cos = Math.cos(rad);
+      var rows = {};
+      for (var i = 0; i < points.length; i++) {
+        var y = Math.round(-sin * points[i][0] + cos * points[i][1]);
+        rows[y] = (rows[y] || 0) + 1;
+      }
+      var score = 0;
+      Object.keys(rows).forEach(function (k) { score += rows[k] * rows[k]; });
+      if (score > bestScore) { bestScore = score; best = a; }
+    }
+    return best;
+  }
+  /* Merge OCR items from several photos: dedupe case-insensitively,
+     keep the higher-confidence copy and its source photo. */
+  function mergeProofItems(items) {
+    var out = [], seen = {};
+    (items || []).forEach(function (it) {
+      var text = String(it.text || '').trim();
+      if (!text) return;
+      var key = text.toLowerCase();
+      if (seen[key] != null) {
+        var prev = out[seen[key]];
+        if ((it.confidence || 0) > (prev.confidence || 0)) out[seen[key]] = it;
+        return;
+      }
+      seen[key] = out.length;
+      out.push(it);
+    });
+    return out;
+  }
   return {
     uid: uid, todayStr: todayStr, addDays: addDays, diffDays: diffDays,
+    backupStatus: backupStatus, imageQualityVerdict: imageQualityVerdict,
+    estimateSkewAngle: estimateSkewAngle, mergeProofItems: mergeProofItems,
     EBBINGHAUS: EBBINGHAUS, reviewDates: reviewDates, nextReviewDate: nextReviewDate,
     parseWords: parseWords, isEnglish: isEnglish, normAnswer: normAnswer, checkAnswer: checkAnswer,
     errorCause: errorCause, masteryAfter: masteryAfter, countdownPlan: countdownPlan,
