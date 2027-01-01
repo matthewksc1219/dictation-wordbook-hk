@@ -1,0 +1,2297 @@
+/* 默書詞書小管家 Dictation Wordbook HK - public PWA edition. MIT.
+   All data stays on this device (localStorage). No account, no ads, no server. */
+(function () {
+'use strict';
+var C = window.DWBCore, DATA = window.DWB_DATA;
+var VERSION = '1.0.0';
+var LS_KEY = 'dwbhk_public_v1';
+var $ = function (s, r) { return (r || document).querySelector(s); };
+var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function toast(msg) { var t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove('show'); }, 2600); }
+
+/* ---------- i18n (interface chrome; learning content stays as entered) ---------- */
+var I18N = {
+  'zh-Hant': { home: '我要默書', books: '自建詞書', me: '我的', today: '今日默書', create: '選擇新建默書',
+    photo: '拍照錄入', album: '相冊選擇', textIn: '輸入文字', review: '默書複習', recent: '近期默書',
+    wrongBook: '默書錯題本', startPractice: '開始練習', startDict: '開始默書', back: '返回', save: '儲存',
+    cancel: '取消', del: '刪除', edit: '編輯', add: '新增', play: '播放', next: '下一題', prev: '上一題',
+    settings: '設定', privacy: '私隱同資料', backup: '備份同還原', demo: '示範資料',
+    greetMorning: '早安', greetNoon: '午安', greetEvening: '晚安', ready: '準備好默書了嗎？',
+    privacyShort: '唔使登入 · 冇廣告 · 資料只存你部裝置，唔上傳、冇雲端同步。換機或清瀏覽器資料前記得匯出備份。',
+    firstNet: '首次開啟需要網絡；之後基本版面可離線用。' },
+  'zh-Hans': { home: '我要默书', books: '自建词书', me: '我的', today: '今日默书', create: '选择新建默书',
+    photo: '拍照录入', album: '相册选择', textIn: '输入文字', review: '默书复习', recent: '近期默书',
+    wrongBook: '默书错题本', startPractice: '开始练习', startDict: '开始默书', back: '返回', save: '保存',
+    cancel: '取消', del: '删除', edit: '编辑', add: '新增', play: '播放', next: '下一题', prev: '上一题',
+    settings: '设置', privacy: '隐私与数据', backup: '备份与还原', demo: '示范数据',
+    greetMorning: '早安', greetNoon: '午安', greetEvening: '晚安', ready: '准备好默书了吗？',
+    privacyShort: '不用登录 · 没有广告 · 数据只存在你的装置，不上传、没有云端同步。换机或清浏览器数据前记得导出备份。',
+    firstNet: '首次开启需要网络；之后基本版面可离线用。' },
+  'en': { home: 'Dictation', books: 'Wordbooks', me: 'Me', today: "Today's dictation", create: 'Create dictation',
+    photo: 'Take photo', album: 'Choose photo', textIn: 'Type words', review: 'Review', recent: 'Recent dictations',
+    wrongBook: 'Mistake book', startPractice: 'Practice', startDict: 'Start dictation', back: 'Back', save: 'Save',
+    cancel: 'Cancel', del: 'Delete', edit: 'Edit', add: 'Add', play: 'Play', next: 'Next', prev: 'Previous',
+    settings: 'Settings', privacy: 'Privacy & data', backup: 'Backup & restore', demo: 'Demo data',
+    greetMorning: 'Good morning', greetNoon: 'Good afternoon', greetEvening: 'Good evening', ready: 'Ready for dictation?',
+    privacyShort: 'No sign-in · No ads · Your data stays on this device only. No upload, no cloud sync. Export a backup before changing devices or clearing browser data.',
+    firstNet: 'First open needs a network connection; after that the basic app works offline.' }
+};
+function t(k) { var lang = S.settings.lang || 'zh-Hant'; return (I18N[lang] && I18N[lang][k]) || I18N['zh-Hant'][k] || k; }
+
+/* ---------- dictionaries ---------- */
+var EN_MAP = {}, ZH_MAP = {};
+DATA.EN.forEach(function (w) { EN_MAP[w[0].toLowerCase()] = { word: w[0], phonetic: w[1], meaning: w[2], example: w[3], exampleZh: w[4] }; });
+DATA.ZH.forEach(function (w) { ZH_MAP[w[0]] = { word: w[0], pinyin: w[1], jyutping: w[2], meaning: w[3] }; });
+function enrich(text) {
+  text = String(text || '').trim();
+  if (C.isEnglish(text)) {
+    var e = EN_MAP[text.toLowerCase()];
+    return { text: text, kind: 'en', phonetic: e ? e.phonetic : '', meaning: e ? e.meaning : '',
+      example: e ? e.example : '', exampleZh: e ? e.exampleZh : '', pinyin: '', jyutping: '' };
+  }
+  var z = ZH_MAP[text];
+  return { text: text, kind: 'zh', phonetic: '', meaning: z ? z.meaning : '', example: '', exampleZh: '',
+    pinyin: z ? z.pinyin : '', jyutping: z ? z.jyutping : '' };
+}
+
+/* ---------- state ---------- */
+function defaultSettings() {
+  return { lang: 'zh-Hant', mode: 'general', font: 'std', lowStim: false,
+    voiceLang: 'yue', voiceTone: 1, speed: 1, repeatGap: 3, wordRepeat: 2, sentRepeat: 3,
+    writeSecPerChar: 6, readPunct: false, order: 'seq', showPinyin: true, toneColor: true,
+    dictMode: 'self', timerOn: true, byok: [] };
+}
+function seedDemo() {
+  var today = C.todayStr();
+  function items(words) { return words.map(function (w) { var e = enrich(w); e.id = C.uid('w'); e.selected = true; return e; }); }
+  return {
+    version: VERSION, demo: true,
+    profiles: [{ id: 'p1', name: '小朋友' }], activeProfile: 'p1',
+    tasks: [
+      { id: 'demo-zh', profile: 'p1', title: '週四默書任務', subject: 'zh', date: today, joinReview: true,
+        items: items(['學習','友誼','努力','溫暖','耀眼','快樂','勇敢','認真','團結','希望']), demo: true, lastScore: null },
+      { id: 'demo-en', profile: 'p1', title: '英文默書任務', subject: 'en', date: C.addDays(today, 2), joinReview: true,
+        items: items(['brave','generous','honest','intelligent','lazy','messy','silly','tall','thin','funny']), demo: true, lastScore: null }
+    ],
+    books: [
+      { id: 'demo-book5', profile: 'p1', title: 'Lesson 5 詞彙', cover: 0, demo: true,
+        words: items(['morning','afternoon','evening','night','book']) },
+      { id: 'demo-book6', profile: 'p1', title: '英文 Lesson 6 的單詞', cover: 1, demo: true,
+        words: items(['brave','generous','honest','intelligent','lazy','messy','silly','tall','thin','funny']) }
+    ],
+    wrong: [], mastery: {}, stars: 0, badges: [], activity: [], receipts: [],
+    teacher: { students: [], scores: [] },
+    settings: defaultSettings()
+  };
+}
+var S;
+try {
+  var raw = localStorage.getItem(LS_KEY);
+  S = raw ? JSON.parse(raw) : seedDemo();
+  if (!S.settings) S.settings = defaultSettings();
+  S.settings = Object.assign(defaultSettings(), S.settings);
+} catch (e) { S = seedDemo(); }
+function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) { toast('儲存空間不足，請匯出備份後清理'); } }
+function profile() { return S.profiles.filter(function (p) { return p.id === S.activeProfile; })[0] || S.profiles[0]; }
+function myTasks() { return S.tasks.filter(function (x) { return x.profile === S.activeProfile; }); }
+function myBooks() { return S.books.filter(function (x) { return x.profile === S.activeProfile; }); }
+function taskById(id) { return S.tasks.filter(function (x) { return x.id === id; })[0]; }
+function bookById(id) { return S.books.filter(function (x) { return x.id === id; })[0]; }
+function logActivity(kind, detail) {
+  S.activity.push({ date: C.todayStr(), kind: kind, detail: detail || '', profile: S.activeProfile });
+  if (S.activity.length > 500) S.activity = S.activity.slice(-500);
+}
+function addStars(n, why) {
+  S.stars += n;
+  var rules = [['first-dict', '首次默書', function () { return S.activity.some(function (a) { return a.kind === 'dictation'; }); }],
+    ['stars-50', '收集 50 粒星', function () { return S.stars >= 50; }],
+    ['stars-200', '收集 200 粒星', function () { return S.stars >= 200; }],
+    ['master-10', '掌握 10 個詞', function () { return Object.keys(S.mastery).filter(function (k) { return S.mastery[k].level >= 3; }).length >= 10; }]];
+  rules.forEach(function (r) { if (S.badges.indexOf(r[0]) < 0 && r[2]()) { S.badges.push(r[0]); toast('新徽章：' + r[1] + ' 🌟'); } });
+  if (why) toast('+' + n + ' 粒星 · ' + why);
+}
+function masteryKey(text) { return S.activeProfile + '|' + String(text).toLowerCase(); }
+function recordMastery(text, correct) {
+  var k = masteryKey(text);
+  S.mastery[k] = C.masteryAfter(S.mastery[k], correct);
+  S.mastery[k].nextReview = C.nextReviewDate(C.todayStr(), S.mastery[k].streak);
+  S.mastery[k].last = C.todayStr();
+  return S.mastery[k];
+}
+function dueReviewWords() {
+  var today = C.todayStr(), out = [];
+  Object.keys(S.mastery).forEach(function (k) {
+    if (k.indexOf(S.activeProfile + '|') !== 0) return;
+    var m = S.mastery[k];
+    if (m.nextReview && m.nextReview <= today && m.level < 3) out.push(k.split('|')[1]);
+  });
+  S.wrong.filter(function (w) { return w.profile === S.activeProfile && w.nextReview && w.nextReview <= today; })
+    .forEach(function (w) { if (out.indexOf(w.text.toLowerCase()) < 0) out.push(w.text); });
+  return out;
+}
+
+/* ---------- TTS ---------- */
+var voices = [];
+function refreshVoices() { try { voices = window.speechSynthesis ? speechSynthesis.getVoices() : []; } catch (e) { voices = []; } }
+if (window.speechSynthesis) { refreshVoices(); speechSynthesis.onvoiceschanged = refreshVoices; }
+function pickVoice(lang) {
+  refreshVoices();
+  var prefs = { yue: ['zh-hk', 'yue'], putonghua: ['zh-cn', 'zh-tw', 'cmn'], en: ['en-gb', 'en-us', 'en'] }[lang] || ['en'];
+  for (var i = 0; i < prefs.length; i++) {
+    var v = voices.filter(function (x) { return (x.lang || '').toLowerCase().indexOf(prefs[i]) === 0; });
+    if (v.length) return v[Math.min((S.settings.voiceTone || 1) - 1, v.length - 1)];
+  }
+  return null;
+}
+function voiceReport() {
+  return [['yue', '粵語'], ['putonghua', '普通話'], ['en', '英文']].map(function (p) {
+    var v = pickVoice(p[0]);
+    return { lang: p[0], label: p[1], voice: v ? (v.name + ' (' + v.lang + ')') : null };
+  });
+}
+var speakQueue = [], speaking = false;
+function speak(text, lang, opts) {
+  opts = opts || {};
+  return new Promise(function (resolve) {
+    if (!window.speechSynthesis) { toast('呢部裝置唔支援朗讀'); resolve(false); return; }
+    speakQueue.push({ text: text, lang: lang, opts: opts, resolve: resolve });
+    pumpSpeak();
+  });
+}
+function pumpSpeak() {
+  if (speaking || !speakQueue.length) return;
+  var job = speakQueue.shift(); speaking = true;
+  var u = new SpeechSynthesisUtterance(job.text);
+  var v = pickVoice(job.lang);
+  if (v) { u.voice = v; u.lang = v.lang; }
+  else u.lang = { yue: 'zh-HK', putonghua: 'zh-CN', en: 'en-GB' }[job.lang] || 'en-GB';
+  u.rate = (job.opts.rate || S.settings.speed || 1);
+  u.pitch = (S.settings.voiceTone === 2) ? 1.15 : 1;
+  var done = false;
+  function finish(ok) { if (done) return; done = true; speaking = false; job.resolve(ok); pumpSpeak(); }
+  u.onend = function () { finish(true); };
+  u.onerror = function () { finish(false); };
+  setTimeout(function () { finish(true); }, Math.max(4000, job.text.length * 450));
+  try { speechSynthesis.speak(u); } catch (e) { finish(false); }
+}
+function stopSpeak() { speakQueue.forEach(function (j) { j.resolve(false); }); speakQueue = []; speaking = false; try { speechSynthesis.cancel(); } catch (e) {} }
+function langForItem(item, subject) {
+  if (item && item.kind === 'en') return 'en';
+  if (subject === 'en') return 'en';
+  return S.settings.voiceLang === 'putonghua' ? 'putonghua' : 'yue';
+}
+function speakItem(item, subject) {
+  var lang = langForItem(item, subject);
+  if (S.settings.voiceLang === 'both' && item.kind !== 'en' && subject !== 'en') {
+    return speak(item.text, 'putonghua').then(function () { return speak(item.text, 'yue'); });
+  }
+  return speak(item.text, lang);
+}
+function pinyinHTML(py) {
+  if (!py || !S.settings.showPinyin) return '';
+  if (!S.settings.toneColor) return esc(py);
+  var toneMap = { 'ā':1,'ē':1,'ī':1,'ō':1,'ū':1,'ǖ':1,'á':2,'é':2,'í':2,'ó':2,'ú':2,'ǘ':2,
+    'ǎ':3,'ě':3,'ǐ':3,'ǒ':3,'ǔ':3,'ǚ':3,'à':4,'è':4,'ì':4,'ò':4,'ù':4,'ǜ':4 };
+  return py.split(' ').map(function (syl) {
+    var tone = 5;
+    for (var i = 0; i < syl.length; i++) if (toneMap[syl[i]]) tone = toneMap[syl[i]];
+    return '<span class="tone' + tone + '">' + esc(syl) + '</span>';
+  }).join(' ');
+}
+function readingLine(item) {
+  var bits = [];
+  if (item.phonetic) bits.push(esc(item.phonetic));
+  if (item.pinyin && S.settings.showPinyin) bits.push(pinyinHTML(item.pinyin));
+  if (item.jyutping) bits.push(esc(item.jyutping));
+  return bits.join(' · ');
+}
+
+/* ---------- router / chrome ---------- */
+var view = { name: 'home', params: {} };
+function go(name, params) { stopSpeak(); view = { name: name, params: params || {} }; render(); window.scrollTo(0, 0); }
+function applyPrefs() {
+  document.body.className = (S.settings.font === 'lg' ? 'font-lg' : S.settings.font === 'xl' ? 'font-xl' : '') +
+    (S.settings.lowStim ? ' low-stim' : '');
+  document.documentElement.lang = S.settings.lang === 'en' ? 'en' : (S.settings.lang === 'zh-Hans' ? 'zh-Hans' : 'zh-Hant-HK');
+}
+function renderNav() {
+  var due = dueReviewWords().length;
+  var tabs = [['home', '📖', t('home')], ['books', '📚', t('books')], ['me', '🌻', t('me')]];
+  $('#bottomNav').innerHTML = tabs.map(function (tb) {
+    var on = (view.name === tb[0]) || (tb[0] === 'home' && ['task','create','recognize','dictate','score','wrong','practice','plan','reading','pair','packs'].indexOf(view.name) >= 0) ||
+      (tb[0] === 'books' && ['book','learn'].indexOf(view.name) >= 0);
+    return '<button class="' + (on ? 'on' : '') + '" data-nav="' + tb[0] + '"><span class="ic">' + tb[1] + '</span>' + esc(tb[2]) +
+      (tb[0] === 'home' && due ? '<span class="dot">' + due + '</span>' : '') + '</button>';
+  }).join('');
+  $$('#bottomNav button').forEach(function (b) { b.onclick = function () { go(b.dataset.nav); }; });
+}
+function render() {
+  applyPrefs(); renderNav();
+  $('#verBadge').textContent = 'v' + VERSION;
+  var fn = VIEWS[view.name] || VIEWS.home;
+  $('#app').innerHTML = '';
+  fn($('#app'), view.params);
+}
+function el(html) { var d = document.createElement('div'); d.innerHTML = html; return d; }
+function backBtn(label) { return '<button class="btn ghost small" data-act="back">‹ ' + esc(label || t('back')) + '</button>'; }
+function bindBack(root, target) { var b = $('[data-act=back]', root); if (b) b.onclick = function () { go(target || 'home'); }; }
+function modal(html) {
+  var root = $('#modalRoot');
+  root.innerHTML = '<div class="modal-bg"><div class="modal" role="dialog" aria-modal="true">' + html + '</div></div>';
+  $('.modal-bg', root).addEventListener('click', function (e) { if (e.target.classList.contains('modal-bg')) closeModal(); });
+  return $('.modal', root);
+}
+function closeModal() { $('#modalRoot').innerHTML = ''; }
+function confirmBox(title, body, okLabel) {
+  return new Promise(function (resolve) {
+    var m = modal('<h2>' + esc(title) + '</h2><p>' + esc(body) + '</p><div class="row">' +
+      '<button class="btn ghost" id="cfNo">' + esc(t('cancel')) + '</button>' +
+      '<button class="btn" id="cfYes">' + esc(okLabel || '確定') + '</button></div>');
+    $('#cfNo', m).onclick = function () { closeModal(); resolve(false); };
+    $('#cfYes', m).onclick = function () { closeModal(); resolve(true); };
+  });
+}
+function greeting() {
+  var h = new Date().getHours();
+  return h < 12 ? t('greetMorning') : (h < 18 ? t('greetNoon') : t('greetEvening'));
+}
+function subjectLabel(s) { return { zh: '中文', en: '英文', py: '普通話' }[s] || s; }
+function fmtDate(ds) {
+  var d = new Date(ds + 'T12:00:00');
+  return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
+}
+var LAMB_SVG = '<svg viewBox="0 0 100 100" style="width:64px;height:64px" role="img" aria-label="晨光小羊">' +
+  '<circle cx="78" cy="22" r="13" fill="#f6c453"/><circle cx="78" cy="22" r="19" fill="#f6c453" opacity=".28"/>' +
+  '<ellipse cx="24" cy="52" rx="10" ry="7" fill="#e8c39a" transform="rotate(-24 24 52)"/>' +
+  '<ellipse cx="76" cy="52" rx="10" ry="7" fill="#e8c39a" transform="rotate(24 76 52)"/>' +
+  '<circle cx="34" cy="34" r="13" fill="#fffdf7"/><circle cx="50" cy="27" r="15" fill="#fffdf7"/>' +
+  '<circle cx="66" cy="34" r="13" fill="#fffdf7"/><circle cx="28" cy="48" r="11" fill="#fffdf7"/>' +
+  '<circle cx="72" cy="48" r="11" fill="#fffdf7"/><ellipse cx="50" cy="58" rx="23" ry="24" fill="#f7e3c3"/>' +
+  '<circle cx="41" cy="55" r="4.4" fill="#33241a"/><circle cx="59" cy="55" r="4.4" fill="#33241a"/>' +
+  '<circle cx="42.6" cy="53.4" r="1.5" fill="#fff"/><circle cx="60.6" cy="53.4" r="1.5" fill="#fff"/>' +
+  '<ellipse cx="33" cy="65" rx="5.5" ry="3.6" fill="#f4a988" opacity=".8"/>' +
+  '<ellipse cx="67" cy="65" rx="5.5" ry="3.6" fill="#f4a988" opacity=".8"/>' +
+  '<path d="M45 68 Q50 72 55 68" stroke="#8a5a24" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>';
+
+/* ---------- views ---------- */
+var VIEWS = {};
+
+VIEWS.home = function (root) {
+  var today = C.todayStr();
+  var tasks = myTasks().slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  var todayTask = tasks.filter(function (x) { return x.date === today; })[0] || tasks.filter(function (x) { return x.date > today; })[0] || tasks[0];
+  var due = dueReviewWords();
+  var html = '<h2>' + esc(greeting()) + '，' + esc(t('ready')) + '</h2>' +
+    '<div class="card warm" style="padding:12px 16px"><div class="row" style="align-items:center">' +
+    '<div class="noflex">' + LAMB_SVG + '</div><div><strong>公開 WebApp 版</strong> · ' + esc(t('privacyShort')) +
+    '<div class="muted small">' + esc(t('firstNet')) + ' <button class="btn ghost small" id="installBtn" style="min-height:40px">加入主畫面</button></div></div></div></div>' +
+    '<h3>' + esc(t('create')) + '</h3><div class="grid4">' +
+    '<div class="entry" data-go="photo"><span class="ic">📷</span>' + esc(t('photo')) + '</div>' +
+    '<div class="entry" data-go="album"><span class="ic">🖼️</span>' + esc(t('album')) + '</div>' +
+    '<div class="entry" data-go="text"><span class="ic">✏️</span>' + esc(t('textIn')) + '</div>' +
+    '<div class="entry" data-go="review"><span class="ic">🔁</span>' + esc(t('review')) +
+      (due.length ? ' <span class="badge">' + due.length + '</span>' : '') + '</div></div>';
+  if (todayTask) {
+    var plan = C.countdownPlan(todayTask.date, today);
+    html += '<h3>' + esc(t('today')) + '</h3><div class="card">' +
+      '<div class="row"><div><span class="badge teal">' + esc(subjectLabel(todayTask.subject)) + '</span> ' +
+      (todayTask.demo ? '<span class="badge soft">' + esc(t('demo')) + '</span>' : '') +
+      '<h2 style="margin:.3em 0">' + esc(todayTask.title) + '</h2>' +
+      '<div class="muted">' + esc(fmtDate(todayTask.date)) + (plan.daysLeft === 0 ? ' · 就係今日' : plan.daysLeft > 0 ? ' · 仲有 ' + plan.daysLeft + ' 日' : ' · 已過期，可改日期') + '</div>' +
+      '<div class="muted">' + todayTask.items.length + ' 個詞彙' +
+      (todayTask.lastScore != null ? ' · 上次得分 ' + todayTask.lastScore : '') + '</div></div>' +
+      '<div class="noflex">' + LAMB_SVG + '</div></div>' +
+      '<div class="row" style="margin-top:12px"><button class="btn teal" id="todayPractice">🔊 ' + esc(t('startPractice')) + '</button>' +
+      '<button class="btn" id="todayDict">✏️ ' + esc(t('startDict')) + '</button></div>' +
+      '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="todayOpen">打開任務</button>' +
+      '<button class="btn ghost small" id="todayPlan">倒數溫習計劃</button></div></div>';
+  } else {
+    html += '<div class="card warm" style="text-align:center">' + LAMB_SVG +
+      '<p>未有默書任務。撳上面「輸入文字」或者影相，整第一個任務啦。</p></div>';
+  }
+  html += '<div class="row" style="align-items:center"><h3 style="flex:1">' + esc(t('recent')) + '</h3>' +
+    '<button class="btn ghost small noflex" id="wrongBtn">🔖 ' + esc(t('wrongBook')) + '</button></div>';
+  if (!tasks.length) html += '<p class="muted">未有任務。</p>';
+  tasks.slice(0, 8).forEach(function (task) {
+    html += '<div class="list-item" data-task="' + task.id + '" style="cursor:pointer">' +
+      '<div class="noflex" style="text-align:center;background:linear-gradient(150deg,#f6c453,#e07b39);color:#fff;border-radius:14px;padding:8px 12px;font-weight:800">' +
+      esc(task.date.slice(8)) + '日<br><span class="small">' + esc(task.date.slice(5, 7)) + '月</span></div>' +
+      '<div class="grow"><strong>' + esc(task.title) + '</strong><div class="muted small">' +
+      esc(subjectLabel(task.subject)) + ' · ' + task.items.length + ' 詞彙' +
+      (task.lastScore != null ? ' · 得分 ' + task.lastScore : '') + '</div></div><span>›</span></div>';
+  });
+  if (S.settings.mode === 'advanced') {
+    html += '<h3>進階工具</h3><div class="grid4">' +
+      '<div class="entry" data-tool="packs"><span class="ic">🎒</span>分級詞庫包</div>' +
+      '<div class="entry" data-tool="reading"><span class="ic">📖</span>閱讀查詞</div>' +
+      '<div class="entry" data-tool="pair"><span class="ic">👨‍👩‍👧</span>親子雙人</div>' +
+      '<div class="entry" data-tool="teacher"><span class="ic">🏫</span>教師區</div></div>';
+  } else {
+    html += '<div class="grid4" style="margin-top:14px">' +
+      '<div class="entry" data-tool="packs"><span class="ic">🎒</span>分級詞庫包</div>' +
+      '<div class="entry" data-tool="reading"><span class="ic">📖</span>閱讀查詞</div>' +
+      '<div class="entry" data-tool="pair"><span class="ic">👨‍👩‍👧</span>親子雙人</div>' +
+      '<div class="entry" data-tool="plan"><span class="ic">🗓️</span>溫習計劃</div></div>';
+  }
+  root.innerHTML = html;
+  $$('[data-go]', root).forEach(function (b) {
+    b.onclick = function () {
+      if (b.dataset.go === 'photo') go('create', { mode: 'photo', capture: true });
+      else if (b.dataset.go === 'album') go('create', { mode: 'photo' });
+      else if (b.dataset.go === 'text') go('create', { mode: 'text' });
+      else go('wrong', { review: true });
+    };
+  });
+  $$('[data-task]', root).forEach(function (n) { n.onclick = function () { go('task', { id: n.dataset.task }); }; });
+  $$('[data-tool]', root).forEach(function (b) { b.onclick = function () { go(b.dataset.tool === 'plan' ? 'plan' : b.dataset.tool); }; });
+  var wb = $('#wrongBtn', root); if (wb) wb.onclick = function () { go('wrong'); };
+  if (todayTask) {
+    $('#todayPractice', root).onclick = function () { go('practice', { taskId: todayTask.id }); };
+    $('#todayDict', root).onclick = function () { go('dictate', { taskId: todayTask.id }); };
+    $('#todayOpen', root).onclick = function () { go('task', { id: todayTask.id }); };
+    $('#todayPlan', root).onclick = function () { go('plan', { taskId: todayTask.id }); };
+  }
+  var ib = $('#installBtn', root);
+  if (ib) ib.onclick = function () {
+    if (window._deferredInstall) { window._deferredInstall.prompt(); }
+    else modal('<h2>加入主畫面</h2><p>iPhone／iPad：用 Safari 開呢頁，撳「分享」→「加入主畫面」。</p>' +
+      '<p>Android：用 Chrome 開，撳選單 →「安裝應用程式」。</p><p class="muted">加咗之後可以全屏開，好似 App 咁用；首次開啟需要網絡，之後基本版面離線可用。</p>' +
+      '<button class="btn block" onclick="document.getElementById(\'modalRoot\').innerHTML=\'\'">知道喇</button>');
+  };
+};
+
+/* ----- create task (text / photo) ----- */
+VIEWS.create = function (root, p) {
+  var mode = p.mode || 'text';
+  root.innerHTML = backBtn() + '<h2>新建默書任務</h2>' +
+    '<div class="seg" role="tablist">' +
+    '<button data-m="text" class="' + (mode === 'text' ? 'on' : '') + '">✏️ 輸入文字</button>' +
+    '<button data-m="photo" class="' + (mode === 'photo' ? 'on' : '') + '">📷 影相錄入</button></div>' +
+    '<div id="createBody"></div>';
+  bindBack(root);
+  $$('.seg button', root).forEach(function (b) { b.onclick = function () { go('create', { mode: b.dataset.m }); }; });
+  var body = $('#createBody', root);
+  if (mode === 'text') renderTextCreate(body, p);
+  else renderPhotoCreate(body, p);
+};
+function taskFormHTML(prefill) {
+  prefill = prefill || {};
+  return '<label class="flabel">任務名稱</label><input type="text" id="fTitle" value="' + esc(prefill.title || '') + '" placeholder="例如：週四默書任務">' +
+    '<label class="flabel">科目</label><div class="seg" id="fSubject">' +
+    ['zh', 'en', 'py'].map(function (s) { return '<button data-s="' + s + '" class="' + ((prefill.subject || 'zh') === s ? 'on' : '') + '">' + subjectLabel(s) + '</button>'; }).join('') + '</div>' +
+    '<label class="flabel">默書日期</label><input type="date" id="fDate" value="' + esc(prefill.date || C.todayStr()) + '">' +
+    '<div class="checkrow"><div class="grow"><strong>加入複習</strong><div class="muted small">默書日次日開始，按艾賓浩斯遺忘曲線 1／3／7／14／30 日複習</div></div>' +
+    '<label class="toggle"><input type="checkbox" id="fReview" ' + (prefill.joinReview === false ? '' : 'checked') + '><i></i></label></div>';
+}
+function readTaskForm(root) {
+  var subj = $('.seg button.on', root);
+  return { title: $('#fTitle', root).value.trim() || '默書任務',
+    subject: subj ? subj.dataset.s : 'zh', date: $('#fDate', root).value || C.todayStr(),
+    joinReview: $('#fReview', root).checked };
+}
+function bindSubjectSeg(root) {
+  $$('#fSubject button', root).forEach(function (b) {
+    b.onclick = function () { $$('#fSubject button', root).forEach(function (x) { x.classList.remove('on'); }); b.classList.add('on'); };
+  });
+}
+function saveTask(form, words) {
+  var task = { id: C.uid('task'), profile: S.activeProfile, title: form.title, subject: form.subject,
+    date: form.date, joinReview: form.joinReview, lastScore: null,
+    items: words.map(function (w) {
+      var e = typeof w === 'string' ? enrich(w) : Object.assign(enrich(w.text), w);
+      e.id = C.uid('w'); e.selected = true; return e;
+    }) };
+  S.tasks.push(task); logActivity('create-task', task.title); save();
+  toast('任務建立好喇');
+  go('task', { id: task.id });
+  return task;
+}
+function renderTextCreate(body, p) {
+  body.innerHTML = '<div class="card">' + taskFormHTML(p) +
+    '<label class="flabel">詞彙／句子（逐行一個，或用逗號、頓號分隔；編號會自動清走）</label>' +
+    '<textarea id="fWords" placeholder="學習&#10;友誼&#10;努力&#10;或者：brave, generous, honest"></textarea>' +
+    '<div class="muted small" id="wordCount"></div>' +
+    '<button class="btn block" id="fSave" style="margin-top:14px">建立任務</button>' +
+    '<button class="btn ghost block" id="fImport" style="margin-top:10px">匯入 CSV／TXT 檔</button>' +
+    '<input type="file" id="fFile" accept=".csv,.txt,text/plain,text/csv" class="sr-only"></div>';
+  bindSubjectSeg(body);
+  var ta = $('#fWords', body);
+  ta.oninput = function () { $('#wordCount', body).textContent = '已識別 ' + C.parseWords(ta.value).length + ' 個詞彙／句子（重複會自動去走）'; };
+  $('#fSave', body).onclick = function () {
+    var words = C.parseWords(ta.value);
+    if (!words.length) { toast('請先輸入最少一個詞彙'); return; }
+    saveTask(readTaskForm(body), words);
+  };
+  $('#fImport', body).onclick = function () { $('#fFile', body).click(); };
+  $('#fFile', body).onchange = function (e) {
+    var f = e.target.files[0]; if (!f) return;
+    f.text().then(function (txt) { ta.value = txt; ta.oninput(); toast('已匯入，請檢查後建立任務'); });
+  };
+}
+
+/* ----- photo intake + proofread (BYOK OCR or manual; no fake local OCR) ----- */
+function renderPhotoCreate(body, p) {
+  var hasKey = (S.settings.byok || []).some(function (k) { return k.key && k.endpoint; });
+  body.innerHTML = '<div class="card">' + taskFormHTML(p) +
+    '<h3>影相錄入</h3>' +
+    '<p class="muted">影相要點：光線足、紙張放平、唔好反光、框住成個詞表。</p>' +
+    '<div class="card warm" style="margin:10px 0"><strong>公開版 OCR 講明先：</strong>' +
+    '呢個公開版冇 Muse AI 後端，唔會扮本機 OCR。影相後有兩個做法：' +
+    '<br>1. <strong>自備 AI Key（BYOK）</strong>：逐次勾選同意，先將裁剪圖傳去你自己揀嘅 AI 供應商識別；Key 只存你部裝置。' +
+    '<br>2. <strong>手動校對</strong>：對住相片預覽自己入詞，唔傳相去任何地方。' +
+    (hasKey ? '<br><span class="badge teal">已設定 BYOK Key</span>' : '<br><span class="badge">未設定 BYOK Key，可去「我的 → AI Key」設定，或者直接手動入詞</span>') +
+    '</div>' +
+    '<div class="row"><button class="btn" id="takePhoto">📷 拍照</button>' +
+    '<button class="btn ghost" id="pickPhoto">🖼️ 相冊選擇</button></div>' +
+    '<input type="file" id="photoCam" accept="image/*" capture="environment" class="sr-only">' +
+    '<input type="file" id="photoLib" accept="image/*" class="sr-only">' +
+    '<div id="photoStage" style="margin-top:14px"></div></div>';
+  bindSubjectSeg(body);
+  $('#takePhoto', body).onclick = function () { $('#photoCam', body).click(); };
+  $('#pickPhoto', body).onclick = function () { $('#photoLib', body).click(); };
+  function onFile(e) {
+    var f = e.target.files[0]; if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () { renderCropStage(body, reader.result); };
+    reader.readAsDataURL(f);
+  }
+  $('#photoCam', body).onchange = onFile;
+  $('#photoLib', body).onchange = onFile;
+  if (p.capture) setTimeout(function () { var c = $('#photoCam', body); if (c) c.click(); }, 350);
+}
+function renderCropStage(body, dataUrl) {
+  var stage = $('#photoStage', body);
+  var rotation = 0, enhance = false;
+  stage.innerHTML =
+    '<h3>裁剪範圍</h3><p class="muted small">拖動金框揀默書範圍，拉右下角圓掣改大小。</p>' +
+    '<div class="crop-wrap" id="cropWrap"><img id="cropImg" alt="默書相片預覽">' +
+    '<div class="crop-box" id="cropBox"><div class="crop-handle" id="cropHandle"></div></div></div>' +
+    '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="rotBtn">🔄 旋轉 90°</button>' +
+    '<button class="btn ghost small" id="enhBtn">✨ 增強對比</button></div>' +
+    '<label class="flabel">識別語言</label><div class="seg" id="ocrLang">' +
+    '<button data-l="zh" class="on">中文</button><button data-l="en">英文</button>' +
+    '<button data-l="mix">中英混合</button><button data-l="py">拼音</button></div>' +
+    '<div class="checkrow"><input type="checkbox" id="ocrConsent" style="width:28px;height:28px">' +
+    '<div class="grow"><strong>我同意將裁剪圖傳去我設定嘅 AI 供應商識別</strong>' +
+    '<div class="muted small">只傳今次裁剪圖；供應商點處理相片跟返佢嘅私隱政策。唔同意就用下面手動入詞，唔會傳相。</div></div></div>' +
+    '<button class="btn block" id="ocrBtn">用自備 AI Key 識別</button>' +
+    '<div id="ocrStatus" class="muted" style="margin:10px 0"></div>' +
+    '<h3>校對清單</h3><p class="muted small">識別結果或者手動輸入，逐詞改好、刪走唔要嘅，先建立任務。低信心詞會黃色標示要你核對。</p>' +
+    '<div id="proofList"></div>' +
+    '<div class="row"><input type="text" id="proofAdd" placeholder="加一個詞彙／句子" style="flex:2">' +
+    '<button class="btn ghost noflex" id="proofAddBtn">加入</button></div>' +
+    '<button class="btn block" id="proofSave" style="margin-top:14px">確認清單，建立任務</button>';
+  var img = $('#cropImg', stage), wrap = $('#cropWrap', stage), box = $('#cropBox', stage);
+  var proof = []; // {text, confidence}
+  function setBox(x, y, w, h) {
+    box.style.left = x + 'px'; box.style.top = y + 'px'; box.style.width = w + 'px'; box.style.height = h + 'px';
+  }
+  img.onload = function () {
+    var W = wrap.clientWidth, H = img.clientHeight;
+    setBox(W * 0.06, H * 0.12, W * 0.88, H * 0.62);
+  };
+  img.src = dataUrl;
+  // drag / resize (pointer events, big handle)
+  var drag = null;
+  box.addEventListener('pointerdown', function (e) {
+    var isHandle = e.target.id === 'cropHandle';
+    drag = { mode: isHandle ? 'resize' : 'move', x: e.clientX, y: e.clientY,
+      l: box.offsetLeft, t: box.offsetTop, w: box.offsetWidth, h: box.offsetHeight };
+    box.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  box.addEventListener('pointermove', function (e) {
+    if (!drag) return;
+    var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    var W = wrap.clientWidth, H = img.clientHeight;
+    if (drag.mode === 'move') {
+      setBox(Math.max(0, Math.min(W - drag.w, drag.l + dx)), Math.max(0, Math.min(H - drag.h, drag.t + dy)), drag.w, drag.h);
+    } else {
+      setBox(drag.l, drag.t, Math.max(60, Math.min(W - drag.l, drag.w + dx)), Math.max(50, Math.min(H - drag.t, drag.h + dy)));
+    }
+  });
+  box.addEventListener('pointerup', function () { drag = null; });
+  $('#rotBtn', stage).onclick = function () {
+    rotation = (rotation + 90) % 360;
+    img.style.transform = 'rotate(' + rotation + 'deg)';
+    toast('已旋轉 ' + rotation + '°（識別時會按呢個方向裁剪）');
+  };
+  $('#enhBtn', stage).onclick = function () {
+    enhance = !enhance;
+    img.style.filter = enhance ? 'grayscale(1) contrast(1.45) brightness(1.08)' : '';
+    toast(enhance ? '增強對比開' : '增強對比關');
+  };
+  $$('#ocrLang button', stage).forEach(function (b) {
+    b.onclick = function () { $$('#ocrLang button', stage).forEach(function (x) { x.classList.remove('on'); }); b.classList.add('on'); };
+  });
+  function renderProof() {
+    var list = $('#proofList', stage);
+    if (!proof.length) { list.innerHTML = '<p class="muted">清單係空嘅。用 AI 識別，或者喺下面手動加詞。</p>'; return; }
+    list.innerHTML = proof.map(function (it, i) {
+      var low = it.confidence != null && it.confidence < 0.75;
+      var sugg = suggestionFor(it.text);
+      return '<div class="list-item" style="' + (low ? 'background:#fff6d8;border-color:#e8c95a' : '') + '">' +
+        '<span class="badge ' + (low ? '' : 'teal') + ' noflex">' + (i + 1) + '</span>' +
+        '<div class="grow"><input type="text" data-proof="' + i + '" value="' + esc(it.text) + '" style="min-height:48px">' +
+        (it.confidence != null ? '<div class="small ' + (low ? '' : 'muted') + '">信心 ' + Math.round(it.confidence * 100) + '%' + (low ? ' · 請核對' : '') + '</div>' : '') +
+        (sugg ? '<div class="small">疑似「' + esc(sugg) + '」？<button class="btn ghost small" data-sugg="' + i + '" style="min-height:38px">用建議</button></div>' : '') +
+        '</div><button class="icon-btn" data-delproof="' + i + '" aria-label="刪除">🗑️</button></div>';
+    }).join('');
+    $$('[data-proof]', list).forEach(function (inp) { inp.oninput = function () { proof[+inp.dataset.proof].text = inp.value; }; });
+    $$('[data-delproof]', list).forEach(function (b) { b.onclick = function () { proof.splice(+b.dataset.delproof, 1); renderProof(); }; });
+    $$('[data-sugg]', list).forEach(function (b) {
+      b.onclick = function () { proof[+b.dataset.sugg].text = suggestionFor(proof[+b.dataset.sugg].text); renderProof(); };
+    });
+  }
+  renderProof();
+  $('#proofAddBtn', stage).onclick = function () {
+    var v = $('#proofAdd', stage).value.trim(); if (!v) return;
+    C.parseWords(v).forEach(function (w) { proof.push({ text: w, confidence: null }); });
+    $('#proofAdd', stage).value = ''; renderProof();
+  };
+  function croppedDataUrl() {
+    return new Promise(function (resolve) {
+      var src = new Image();
+      src.onload = function () {
+        var scaleX = src.naturalWidth / wrap.clientWidth;
+        var scaleY = src.naturalHeight / img.clientHeight;
+        var sx = box.offsetLeft * scaleX, sy = box.offsetTop * scaleY;
+        var sw = box.offsetWidth * scaleX, sh = box.offsetHeight * scaleY;
+        var canvas = document.createElement('canvas');
+        var rot = rotation % 180 !== 0;
+        canvas.width = Math.min(rot ? sh : sw, 1600); canvas.height = Math.min(rot ? sw : sh, 1600);
+        var ctx = canvas.getContext('2d');
+        if (enhance) ctx.filter = 'grayscale(1) contrast(1.45) brightness(1.08)';
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate(rotation * Math.PI / 180);
+        ctx.drawImage(src, sx, sy, sw, sh, -sw / 2 * (canvas.width / (rot ? sh : sw)), -sh / 2 * (canvas.height / (rot ? sw : sh)),
+          sw * (canvas.width / (rot ? sh : sw)), sh * (canvas.height / (rot ? sw : sh)));
+        resolve(canvas.toDataURL('image/jpeg', 0.88));
+      };
+      src.src = dataUrl;
+    });
+  }
+  $('#ocrBtn', stage).onclick = function () {
+    var status = $('#ocrStatus', stage);
+    var keyCfg = (S.settings.byok || []).filter(function (k) { return k.key && k.endpoint; })[0];
+    if (!keyCfg) { status.innerHTML = '未設定 AI Key。去「我的 → AI Key（BYOK）」設定，或者用手動校對入詞。唔會扮本機 OCR。'; return; }
+    if (!$('#ocrConsent', stage).checked) { status.innerHTML = '請先勾選同意，先會傳裁剪圖去你嘅 AI 供應商。唔同意可以用手動入詞。'; return; }
+    var lang = $('.seg button.on', stage).dataset.l;
+    status.textContent = '識別中…請留喺呢頁。';
+    croppedDataUrl().then(function (cropped) {
+      return byokVision(keyCfg,
+        'Extract dictation vocabulary from this image. Language mode: ' + lang +
+        '. Remove numbering, headings, dates, percentages and instructions. ' +
+        'Reply ONLY JSON: {"items":[{"text":"...","confidence":0.0}]} with confidence 0-1 per item. ' +
+        'Keep Traditional Chinese characters as printed; keep English words lowercase.',
+        cropped);
+    }).then(function (txt) {
+      var parsed = parseAIJson(txt);
+      if (!parsed || !parsed.items || !parsed.items.length) throw new Error('AI 回覆冇可用清單');
+      proof = parsed.items.map(function (it) { return { text: String(it.text || ''), confidence: typeof it.confidence === 'number' ? it.confidence : null }; })
+        .filter(function (it) { return it.text.trim(); });
+      renderProof();
+      status.textContent = '識別完成 ' + proof.length + ' 項，請逐詞校對先建立任務。相片唔會保存喺呢個 App。';
+    }).catch(function (err) {
+      status.innerHTML = '識別失敗：' + esc(err.message || err) + '。可以重試、重新影／裁剪，或者手動入詞。';
+    });
+  };
+  $('#proofSave', stage).onclick = function () {
+    var words = proof.map(function (it) { return it.text.trim(); }).filter(Boolean);
+    if (!words.length) { toast('清單係空嘅，請先加詞'); return; }
+    var lowLeft = proof.filter(function (it) { return it.confidence != null && it.confidence < 0.75; }).length;
+    var doSave = function () { saveTask(readTaskForm(body), words); };
+    if (lowLeft) confirmBox('仲有低信心詞', '有 ' + lowLeft + ' 個低信心詞未必啱，建議核對晒先。仍然建立任務？', '仍然建立').then(function (ok) { if (ok) doSave(); });
+    else doSave();
+  };
+}
+function suggestionFor(text) {
+  text = String(text || '').trim();
+  var simp = { '温': '溫', '团': '團', '乐': '樂', '学': '學', '习': '習', '认': '認', '真': '真', '报': '報' };
+  if (text === '報樂') return '快樂';
+  var converted = text.split('').map(function (ch) { return simp[ch] || ch; }).join('');
+  if (converted !== text && ZH_MAP[converted]) return converted;
+  if (C.isEnglish(text) && !EN_MAP[text.toLowerCase()]) {
+    var fixed = text.toLowerCase().replace(/^i(?=[a-z])/, 'l');
+    if (EN_MAP[fixed]) return fixed;
+    var best = null, bestD = 3;
+    Object.keys(EN_MAP).forEach(function (w) {
+      var d = levenshtein(text.toLowerCase(), w);
+      if (d < bestD) { bestD = d; best = w; }
+    });
+    if (best && bestD <= 2) return best;
+  }
+  return null;
+}
+function levenshtein(a, b) {
+  var m = [];
+  for (var i = 0; i <= b.length; i++) m[i] = [i];
+  for (var j = 0; j <= a.length; j++) m[0][j] = j;
+  for (i = 1; i <= b.length; i++) for (j = 1; j <= a.length; j++) {
+    m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[j - 1] === b[i - 1] ? 0 : 1));
+  }
+  return m[b.length][a.length];
+}
+function parseAIJson(txt) {
+  try { return JSON.parse(txt); } catch (e) {}
+  var m = String(txt).match(/\{[\s\S]*\}/);
+  if (m) { try { return JSON.parse(m[0]); } catch (e) {} }
+  return null;
+}
+function byokVision(cfg, prompt, imageDataUrl) {
+  var endpoint = cfg.endpoint.replace(/\/$/, '');
+  var url = /\/chat\/completions$/.test(endpoint) ? endpoint : endpoint + '/chat/completions';
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.key },
+    body: JSON.stringify({
+      model: cfg.model || 'gpt-4o-mini',
+      messages: [{ role: 'user', content: [
+        { type: 'text', text: prompt },
+        { type: 'image_url', image_url: { url: imageDataUrl } }
+      ] }],
+      temperature: 0
+    })
+  }).then(function (r) {
+    if (!r.ok) return r.text().then(function (t) { throw new Error('AI 供應商回覆 ' + r.status + '：' + t.slice(0, 160)); });
+    return r.json();
+  }).then(function (j) {
+    var c = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+    if (!c) throw new Error('AI 回覆格式唔啱');
+    return c;
+  });
+}
+
+/* ----- task detail ----- */
+VIEWS.task = function (root, p) {
+  var task = taskById(p.id);
+  if (!task) { root.innerHTML = '<p>搵唔到任務。</p>'; return; }
+  var selected = task.items.filter(function (i) { return i.selected !== false; }).length;
+  var html = backBtn() + '<div class="row" style="align-items:center"><h2 style="flex:1">' + esc(task.title) + '</h2>' +
+    '<button class="btn ghost small noflex" id="shareTask">分享</button>' +
+    '<button class="btn ghost small noflex" id="qrTask">派任務 QR</button></div>' +
+    '<p><span class="badge teal">' + esc(subjectLabel(task.subject)) + '</span> ' + esc(fmtDate(task.date)) +
+    (task.demo ? ' <span class="badge soft">' + esc(t('demo')) + '</span>' : '') +
+    ' <button class="btn ghost small" id="editTask">編輯任務</button></p>' +
+    '<p class="muted">加入複習：' + (task.joinReview ? '開（1／3／7／14／30 日）' : '關') +
+    (task.lastScore != null ? ' · 上次得分 ' + task.lastScore : '') + '</p>' +
+    '<div class="row" style="align-items:center"><strong style="flex:1">已選 ' + selected + ' / ' + task.items.length + ' 題</strong>' +
+    '<button class="btn ghost small noflex" id="selAll">全選</button></div>' +
+    '<div class="progress"><i style="width:' + (task.items.length ? selected / task.items.length * 100 : 0) + '%"></i></div><div id="itemList">';
+  task.items.forEach(function (item, i) {
+    html += '<div class="list-item"><span class="badge teal noflex">' + (i + 1) + '</span>' +
+      '<div class="grow"><strong style="font-size:1.15rem">' + esc(item.text) + '</strong>' +
+      '<div class="muted small">' + readingLine(item) + (item.meaning ? ' · ' + esc(item.meaning) : '') + '</div></div>' +
+      '<button class="icon-btn" data-play="' + i + '" aria-label="播放">🔊</button>' +
+      '<label class="toggle"><input type="checkbox" data-sel="' + i + '" ' + (item.selected !== false ? 'checked' : '') + '><i></i></label>' +
+      '<button class="icon-btn" data-up="' + i + '" aria-label="上移">↑</button>' +
+      '<button class="icon-btn" data-edit="' + i + '" aria-label="編輯">✏️</button>' +
+      '<button class="icon-btn" data-del="' + i + '" aria-label="刪除">🗑️</button></div>';
+  });
+  html += '</div><div class="row"><input type="text" id="addWord" placeholder="加詞彙／句子" style="flex:2">' +
+    '<button class="btn ghost noflex" id="addWordBtn">加入</button></div>' +
+    '<div class="row" style="margin-top:16px"><button class="btn teal" id="goRecognize">認字</button>' +
+    '<button class="btn" id="goDictate">✏️ 開始默寫</button>' +
+    '<button class="btn teal" id="goPractice">練習</button></div>' +
+    '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="goGrade">📷 影相改默書</button>' +
+    '<button class="btn ghost small" id="goPlan">🗓️ 倒數溫習計劃</button>' +
+    '<button class="btn ghost small" id="printList">🖨️ 列印清單</button></div>' +
+    '<button class="btn danger block" id="delTask" style="margin-top:14px">刪除呢個任務</button>';
+  root.innerHTML = html;
+  bindBack(root);
+  function rerender() { save(); render(); }
+  $$('[data-play]', root).forEach(function (b) { b.onclick = function () { speakItem(task.items[+b.dataset.play], task.subject); }; });
+  $$('[data-sel]', root).forEach(function (c) { c.onchange = function () { task.items[+c.dataset.sel].selected = c.checked; rerender(); }; });
+  $$('[data-up]', root).forEach(function (b) {
+    b.onclick = function () { var i = +b.dataset.up; if (i > 0) { var tmp = task.items[i - 1]; task.items[i - 1] = task.items[i]; task.items[i] = tmp; rerender(); } };
+  });
+  $$('[data-del]', root).forEach(function (b) {
+    b.onclick = function () { task.items.splice(+b.dataset.del, 1); rerender(); };
+  });
+  $$('[data-edit]', root).forEach(function (b) {
+    b.onclick = function () { editItemModal(task.items[+b.dataset.edit], function () { rerender(); }); };
+  });
+  $('#selAll', root).onclick = function () { task.items.forEach(function (i) { i.selected = true; }); rerender(); };
+  $('#addWordBtn', root).onclick = function () {
+    var v = $('#addWord', root).value.trim(); if (!v) return;
+    C.parseWords(v).forEach(function (w) { var e = enrich(w); e.id = C.uid('w'); e.selected = true; task.items.push(e); });
+    rerender();
+  };
+  $('#editTask', root).onclick = function () {
+    var m = modal('<h2>編輯任務</h2>' + taskFormHTML(task) +
+      '<div class="row" style="margin-top:14px"><button class="btn ghost" id="etCancel">取消</button>' +
+      '<button class="btn" id="etSave">儲存</button></div>');
+    bindSubjectSeg(m);
+    $('#etCancel', m).onclick = closeModal;
+    $('#etSave', m).onclick = function () { Object.assign(task, readTaskForm(m)); closeModal(); rerender(); };
+  };
+  $('#delTask', root).onclick = function () {
+    confirmBox('刪除任務？', '「' + task.title + '」會被刪除，唔可以還原。', '刪除').then(function (ok) {
+      if (!ok) return;
+      S.tasks = S.tasks.filter(function (x) { return x.id !== task.id; }); save(); go('home');
+    });
+  };
+  $('#goRecognize', root).onclick = function () { go('recognize', { taskId: task.id }); };
+  $('#goDictate', root).onclick = function () { go('dictate', { taskId: task.id }); };
+  $('#goPractice', root).onclick = function () { go('practice', { taskId: task.id }); };
+  $('#goGrade', root).onclick = function () { go('grade', { taskId: task.id }); };
+  $('#goPlan', root).onclick = function () { go('plan', { taskId: task.id }); };
+  $('#printList', root).onclick = function () { printTaskList(task); };
+  $('#shareTask', root).onclick = function () { shareTaskModal(task); };
+  $('#qrTask', root).onclick = function () { qrTaskModal(task); };
+};
+function editItemModal(item, done) {
+  var m = modal('<h2>編輯詞彙</h2>' +
+    '<label class="flabel">詞彙／句子</label><input type="text" id="eiText" value="' + esc(item.text) + '">' +
+    '<label class="flabel">意思</label><input type="text" id="eiMeaning" value="' + esc(item.meaning || '') + '">' +
+    '<label class="flabel">拼音（普通話）</label><input type="text" id="eiPinyin" value="' + esc(item.pinyin || '') + '">' +
+    '<label class="flabel">粵拼</label><input type="text" id="eiJyut" value="' + esc(item.jyutping || '') + '">' +
+    '<label class="flabel">音標（英文）</label><input type="text" id="eiPhon" value="' + esc(item.phonetic || '') + '">' +
+    '<label class="flabel">例句</label><input type="text" id="eiEx" value="' + esc(item.example || '') + '">' +
+    '<div class="row" style="margin-top:14px"><button class="btn ghost" id="eiCancel">取消</button>' +
+    '<button class="btn" id="eiSave">儲存</button></div>');
+  $('#eiCancel', m).onclick = closeModal;
+  $('#eiSave', m).onclick = function () {
+    item.text = $('#eiText', m).value.trim() || item.text;
+    item.meaning = $('#eiMeaning', m).value.trim();
+    item.pinyin = $('#eiPinyin', m).value.trim();
+    item.jyutping = $('#eiJyut', m).value.trim();
+    item.phonetic = $('#eiPhon', m).value.trim();
+    item.example = $('#eiEx', m).value.trim();
+    item.kind = C.isEnglish(item.text) ? 'en' : 'zh';
+    save(); closeModal(); done && done();
+  };
+}
+function printTaskList(task) {
+  var w = window.open('', '_blank');
+  if (!w) { toast('瀏覽器封鎖咗列印視窗'); return; }
+  w.document.write('<html><head><title>' + esc(task.title) + '</title><style>body{font-family:sans-serif;padding:24px}h1{font-size:22px}.grid{display:flex;flex-wrap:wrap;gap:6px}.cell{width:72px;height:72px;border:1.5px solid #999;display:flex;align-items:center;justify-content:center;font-size:30px;color:#ccc}li{font-size:20px;margin:8px 0}</style></head><body>' +
+    '<h1>' + esc(task.title) + '（' + esc(fmtDate(task.date)) + '）</h1><ol>' +
+    task.items.map(function (i) { return '<li>' + esc(i.text) + (i.pinyin ? '（' + esc(i.pinyin) + '）' : '') + '</li>'; }).join('') +
+    '</ol><h2>改正練習</h2>' + task.items.map(function (i) {
+      return '<p><strong>' + esc(i.text) + '</strong></p><div class="grid">' +
+        i.text.split('').map(function () { return '<span class="cell"></span><span class="cell"></span><span class="cell"></span>'; }).join('') + '</div>';
+    }).join('') + '<script>window.print()<\/script></body></html>');
+  w.document.close();
+}
+function taskSharePayload(task) {
+  return { type: 'task', title: task.title, subject: task.subject, date: task.date,
+    words: task.items.filter(function (i) { return i.selected !== false; }).map(function (i) { return i.text; }) };
+}
+function shareTaskModal(task) {
+  var code = C.encodeShare(taskSharePayload(task));
+  var m = modal('<h2>分享任務</h2><p class="muted">分享碼只包任務名、科目、日期同詞彙，唔包姓名同進度。對方喺「我的 → 匯入分享碼」貼上就得。</p>' +
+    '<textarea readonly id="shareCode">' + esc(code) + '</textarea>' +
+    '<div class="row" style="margin-top:12px"><button class="btn ghost" id="scClose">關閉</button>' +
+    '<button class="btn" id="scCopy">複製分享碼</button></div>');
+  $('#scClose', m).onclick = closeModal;
+  $('#scCopy', m).onclick = function () {
+    var ta = $('#shareCode', m); ta.select();
+    if (navigator.clipboard) navigator.clipboard.writeText(code).then(function () { toast('已複製'); });
+    else { document.execCommand('copy'); toast('已複製'); }
+  };
+}
+function drawQR(canvas, text) {
+  var qr = qrcode(0, 'M'); qr.addData(text); qr.make();
+  var n = qr.getModuleCount(), size = 320, cell = size / n;
+  canvas.width = size; canvas.height = size;
+  var ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size, size); ctx.fillStyle = '#33241a';
+  for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect(c * cell, r * cell, Math.ceil(cell), Math.ceil(cell));
+  return n;
+}
+function qrTaskModal(task) {
+  var code = C.encodeShare(taskSharePayload(task));
+  var tooLong = code.length > 900;
+  var m = modal('<h2>派任務 QR</h2><p class="muted">內容預覽：' + esc(task.title) + ' · ' + esc(subjectLabel(task.subject)) +
+    ' · ' + task.items.length + ' 詞彙。唔包姓名同進度。</p>' +
+    (tooLong ? '<p>詞彙太多，QR 會掃唔到，改用分享碼：</p><textarea readonly>' + esc(code) + '</textarea>'
+      : '<div class="qr-box"><canvas id="qrCanvas"></canvas></div><p class="muted small" style="text-align:center">學生用呢個 App「我的 → 掃 QR 匯入」掃描。</p>') +
+    '<button class="btn block" id="qrClose">關閉</button>');
+  if (!tooLong) { try { drawQR($('#qrCanvas', m), code); } catch (e) { toast('QR 生成失敗，改用分享碼'); } }
+  $('#qrClose', m).onclick = closeModal;
+}
+
+/* ----- recognize / stroke order / tracing ----- */
+VIEWS.recognize = function (root, p) {
+  var task = p.taskId ? taskById(p.taskId) : null;
+  var book = p.bookId ? bookById(p.bookId) : null;
+  var items = (task ? task.items : book ? book.words : []).filter(function (i) { return i.selected !== false; });
+  if (!items.length) { root.innerHTML = backBtn() + '<p>未有詞彙。</p>'; bindBack(root); return; }
+  var idx = 0, charIdx = 0, mode = 'recognize';
+  function draw() {
+    var item = items[idx];
+    var chars = item.text.split('');
+    if (charIdx >= chars.length) charIdx = 0;
+    var ch = chars[charIdx];
+    var strokes = window.STROKES && window.STROKES[ch];
+    var html = backBtn() + '<h2 style="text-align:center">認字</h2>' +
+      '<div class="row" style="align-items:center"><strong>第 ' + (idx + 1) + ' 題</strong>' +
+      '<span class="muted" style="text-align:right">共 ' + items.length + ' 題</span></div>' +
+      '<div class="progress"><i style="width:' + ((idx + 1) / items.length * 100) + '%"></i></div>' +
+      '<div class="seg" style="margin:14px 0"><button data-mode="recognize" class="' + (mode === 'recognize' ? 'on' : '') + '">認字</button>' +
+      '<button data-mode="stroke" class="' + (mode === 'stroke' ? 'on' : '') + '">筆順動畫</button>' +
+      '<button data-mode="trace" class="' + (mode === 'trace' ? 'on' : '') + '">跟寫描寫</button></div>';
+    if (mode === 'recognize') {
+      html += '<div class="tian"><span class="ch">' + esc(item.kind === 'en' ? item.text.slice(0, 2) : ch) + '</span></div>' +
+        '<div style="text-align:center;font-size:1.6rem;font-weight:800">' +
+        chars.map(function (c, i) { return '<span style="' + (i === charIdx ? 'color:var(--amber);text-decoration:underline' : '') + '">' + esc(c) + '</span>'; }).join('') + '</div>' +
+        '<p style="text-align:center" class="muted">' + readingLine(item) + (item.meaning ? ' · ' + esc(item.meaning) : '') + '</p>' +
+        (item.kind !== 'en' && chars.length > 1 ? '<div class="row"><button class="btn ghost small" id="charPrev">‹ 上一個字</button><button class="btn ghost small" id="charNext">下一個字 ›</button></div>' : '');
+    } else if (mode === 'stroke') {
+      html += '<div class="tian"><canvas id="strokeCanvas" width="600" height="600"></canvas></div>' +
+        '<p style="text-align:center" class="muted">' + (strokes ? '共 ' + strokes.length + ' 筆 · ' + readingLine(item)
+          : '「' + esc(ch) + '」筆順資料未收錄（公開版收錄 190 個常用字），可以去「跟寫描寫」練習，唔會亂估筆順。') + '</p>' +
+        (strokes ? '<div class="row"><button class="btn ghost small" id="strokePrev">‹ 上一筆</button>' +
+          '<button class="btn teal small" id="strokePlay">▶ 播放筆順</button>' +
+          '<button class="btn ghost small" id="strokeNext">下一筆 ›</button></div>' +
+          '<label class="flabel">動畫速度</label><div class="seg" id="strokeSpeed">' +
+          '<button data-sp="1400">慢</button><button data-sp="900" class="on">中</button><button data-sp="500">快</button></div>' : '');
+    } else {
+      html += '<div class="tian"><span class="ch" id="traceGhost" style="color:#e8dcc4">' + esc(item.kind === 'en' ? item.text[0] : ch) + '</span>' +
+        '<canvas id="traceCanvas" width="600" height="600"></canvas></div>' +
+        '<p class="muted" style="text-align:center">用手指、Apple Pencil 或滑鼠跟住寫。寫得唔啱唔扣分，慢慢嚟。</p>' +
+        '<div class="row"><button class="btn ghost small" id="traceGhostBtn">淡色範字開／關</button>' +
+        '<button class="btn ghost small" id="traceUndo">復原一筆</button>' +
+        '<button class="btn ghost small" id="traceClear">清除</button>' +
+        '<button class="btn teal small" id="traceDone">寫完喇</button></div>' +
+        '<label class="flabel">筆粗幼</label><input type="range" id="traceWidth" min="4" max="26" value="12" style="width:100%">';
+    }
+    html += '<div class="row" style="margin-top:16px"><button class="btn ghost" id="rPrev" ' + (idx === 0 ? 'disabled' : '') + '>‹ ' + esc(t('prev')) + '</button>' +
+      '<button class="btn teal" id="rPlay">▶ ' + esc(t('play')) + '</button>' +
+      '<button class="btn" id="rNext">' + (idx >= items.length - 1 ? '完成' : esc(t('next')) + ' ›') + '</button></div>';
+    root.innerHTML = html;
+    bindBack(root, task ? 'task' : 'books');
+    if (task) { var bb = $('[data-act=back]', root); if (bb) bb.onclick = function () { go('task', { id: task.id }); }; }
+    $$('[data-mode]', root).forEach(function (b) { b.onclick = function () { mode = b.dataset.mode; draw(); }; });
+    $('#rPlay', root).onclick = function () { speakItem(item, task ? task.subject : 'en'); };
+    $('#rPrev', root).onclick = function () { if (idx > 0) { idx--; charIdx = 0; draw(); } };
+    $('#rNext', root).onclick = function () {
+      recordMastery(item.text, true); save();
+      if (idx >= items.length - 1) { addStars(5, '認字完成'); save(); go(task ? 'task' : 'books', task ? { id: task.id } : {}); }
+      else { idx++; charIdx = 0; draw(); }
+    };
+    var cp = $('#charPrev', root), cn = $('#charNext', root);
+    if (cp) cp.onclick = function () { charIdx = Math.max(0, charIdx - 1); draw(); };
+    if (cn) cn.onclick = function () { charIdx = Math.min(chars.length - 1, charIdx + 1); draw(); };
+    if (mode === 'stroke' && strokes) initStroke(root, strokes);
+    if (mode === 'trace') initTrace(root, item);
+  }
+  draw();
+};
+function initStroke(root, strokes) {
+  var canvas = $('#strokeCanvas', root), ctx = canvas.getContext('2d');
+  var shown = strokes.length, timer = null, speed = 900;
+  function drawStrokes(upto, partial) {
+    ctx.clearRect(0, 0, 600, 600);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    strokes.forEach(function (stroke, si) {
+      if (si > upto) return;
+      var pts = stroke.map(function (pt) { return [pt[0] / 1024 * 600, (1024 - pt[1]) / 1024 * 600]; });
+      var n = (si === upto && partial != null) ? Math.max(2, Math.floor(pts.length * partial)) : pts.length;
+      ctx.beginPath();
+      ctx.strokeStyle = si === upto ? '#e07b39' : '#4a2c17';
+      ctx.lineWidth = si === upto ? 26 : 22;
+      pts.slice(0, n).forEach(function (pt, i) { if (i === 0) ctx.moveTo(pt[0], pt[1]); else ctx.lineTo(pt[0], pt[1]); });
+      ctx.stroke();
+    });
+  }
+  drawStrokes(strokes.length - 1, 1);
+  $$('#strokeSpeed button', root).forEach(function (b) {
+    b.onclick = function () { $$('#strokeSpeed button', root).forEach(function (x) { x.classList.remove('on'); }); b.classList.add('on'); speed = +b.dataset.sp; };
+  });
+  $('#strokePrev', root).onclick = function () { clearInterval(timer); shown = Math.max(1, shown - 1); drawStrokes(shown - 1, 1); };
+  $('#strokeNext', root).onclick = function () { clearInterval(timer); shown = Math.min(strokes.length, shown + 1); drawStrokes(shown - 1, 1); };
+  $('#strokePlay', root).onclick = function () {
+    clearInterval(timer); var si = 0;
+    function playStroke() {
+      if (si >= strokes.length) { drawStrokes(strokes.length - 1, 1); return; }
+      var start = Date.now();
+      timer = setInterval(function () {
+        var p = Math.min(1, (Date.now() - start) / speed);
+        drawStrokes(si, p);
+        if (p >= 1) { clearInterval(timer); si++; setTimeout(playStroke, 160); }
+      }, 30);
+    }
+    playStroke();
+  };
+}
+function initTrace(root, item) {
+  var canvas = $('#traceCanvas', root), ctx = canvas.getContext('2d');
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#4a2c17';
+  var drawing = false, paths = [], current = null;
+  function pos(e) {
+    var r = canvas.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width * 600, (e.clientY - r.top) / r.height * 600];
+  }
+  function redraw() {
+    ctx.clearRect(0, 0, 600, 600);
+    paths.forEach(function (path) {
+      ctx.lineWidth = path.w; ctx.beginPath();
+      path.pts.forEach(function (pt, i) { if (i === 0) ctx.moveTo(pt[0], pt[1]); else ctx.lineTo(pt[0], pt[1]); });
+      ctx.stroke();
+    });
+  }
+  canvas.addEventListener('pointerdown', function (e) {
+    drawing = true; current = { w: +$('#traceWidth', root).value, pts: [pos(e)] };
+    paths.push(current); canvas.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  canvas.addEventListener('pointermove', function (e) { if (!drawing) return; current.pts.push(pos(e)); redraw(); });
+  canvas.addEventListener('pointerup', function () { drawing = false; });
+  $('#traceClear', root).onclick = function () { paths = []; redraw(); };
+  $('#traceUndo', root).onclick = function () { paths.pop(); redraw(); };
+  $('#traceGhostBtn', root).onclick = function () {
+    var g = $('#traceGhost', root); g.style.visibility = g.style.visibility === 'hidden' ? '' : 'hidden';
+  };
+  $('#traceDone', root).onclick = function () {
+    if (!paths.length) { toast('先寫一筆試下啦'); return; }
+    recordMastery(item.text, true); addStars(2, '跟寫完成'); logActivity('trace', item.text); save();
+    toast('寫得好，繼續加油 🌻');
+  };
+}
+
+/* ----- practice ----- */
+VIEWS.practice = function (root, p) {
+  var task = p.taskId ? taskById(p.taskId) : null;
+  var book = p.bookId ? bookById(p.bookId) : null;
+  var items = (task ? task.items : book ? book.words : []).filter(function (i) { return i.selected !== false; });
+  if (!items.length) { root.innerHTML = backBtn() + '<p>未有詞彙。</p>'; bindBack(root); return; }
+  var subject = task ? task.subject : 'en';
+  root.innerHTML = backBtn() + '<h2>練習</h2>' +
+    '<div class="card warm"><strong>開始前 check-in</strong><p class="muted">而家精神點？攰就少做啲，唔扣星。</p>' +
+    '<div class="seg" id="moodSeg"><button data-n="5">😴 好攰 · 做 5 題</button>' +
+    '<button data-n="10" class="on">🙂 還可以 · 10 題</button><button data-n="99">💪 精神 · 全部</button></div></div>' +
+    '<div class="grid2">' +
+    '<div class="entry" data-pm="four"><span class="ic">🪜</span>四步學習</div>' +
+    '<div class="entry" data-pm="listen"><span class="ic">👂</span>聽音選詞</div>' +
+    '<div class="entry" data-pm="pinyin"><span class="ic">🗣️</span>普通話拼音</div>' +
+    '<div class="entry" data-pm="cover"><span class="ic">🙈</span>遮字默寫</div>' +
+    '<div class="entry" data-pm="recognize"><span class="ic">🔤</span>認字筆順</div>' +
+    '<div class="entry" data-pm="shadow"><span class="ic">🎤</span>跟讀</div></div>' +
+    '<p class="muted small">答錯唔扣星，會入待鞏固慢慢再練。連續練習約 15 分鐘記得休息護眼。</p>';
+  bindBack(root, task ? 'task' : 'books');
+  if (task) { var bb = $('[data-act=back]', root); if (bb) bb.onclick = function () { go('task', { id: task.id }); }; }
+  $$('#moodSeg button', root).forEach(function (b) {
+    b.onclick = function () { $$('#moodSeg button', root).forEach(function (x) { x.classList.remove('on'); }); b.classList.add('on'); };
+  });
+  $$('[data-pm]', root).forEach(function (b) {
+    b.onclick = function () {
+      var limit = +($('.seg button.on', root).dataset.n || 10);
+      var pool = C.shuffle(items).slice(0, Math.min(limit, items.length));
+      var mode = b.dataset.pm;
+      if (mode === 'recognize') go('recognize', task ? { taskId: task.id } : { bookId: book.id });
+      else if (mode === 'four') fourStep(root, pool, subject, task, book);
+      else if (mode === 'listen') listenQuiz(root, pool, subject, task, book);
+      else if (mode === 'pinyin') pinyinQuiz(root, pool, task, book);
+      else if (mode === 'cover') coverWrite(root, pool, subject, task, book);
+      else if (mode === 'shadow') shadowRead(root, pool, subject, task, book);
+    };
+  });
+};
+function practiceDone(root, task, book, correct, total, label) {
+  addStars(Math.max(2, correct), label + '完成');
+  logActivity('practice', label); save();
+  root.innerHTML = '<div class="card warm" style="text-align:center">' + LAMB_SVG +
+    '<h2>做得好！</h2><p>' + esc(label) + '：答啱 ' + correct + ' / ' + total + '。答錯嘅已經入待鞏固，之後慢慢再練，唔使驚。</p>' +
+    '<button class="btn block" id="pdBack">返回</button></div>';
+  $('#pdBack', root).onclick = function () { go(task ? 'task' : 'books', task ? { id: task.id } : {}); };
+}
+function distractors(item, pool, field, n) {
+  var vals = [];
+  pool.forEach(function (i) { if (i.text !== item.text && i[field] && vals.indexOf(i[field]) < 0) vals.push(i[field]); });
+  var dict = item.kind === 'en' ? DATA.EN.map(function (w) { return field === 'meaning' ? w[2] : w[0]; })
+    : DATA.ZH.map(function (w) { return field === 'meaning' ? w[3] : w[0]; });
+  C.shuffle(dict).forEach(function (v) { if (vals.length < n && v !== item[field] && vals.indexOf(v) < 0) vals.push(v); });
+  return C.shuffle(vals.slice(0, n).concat([item[field]]));
+}
+function fourStep(root, pool, subject, task, book) {
+  var idx = 0, step = 0, correct = 0, totalQ = 0; // step 0 preview,1 cloze,2 spelling,3 meaning
+  function draw() {
+    if (idx >= pool.length) { practiceDone(root, task, book, correct, totalQ, '四步學習'); return; }
+    var item = pool[idx];
+    var head = '<div class="row" style="align-items:center"><strong>' +
+      (step === 0 ? '預覽' : '第 ' + (step + 1) + ' 步') + '</strong>' +
+      '<span class="muted" style="text-align:right">' + (idx + 1) + ' / ' + pool.length + '</span></div>' +
+      '<div class="progress"><i style="width:' + ((idx * 4 + step + 1) / (pool.length * 4) * 100) + '%"></i></div>';
+    if (step === 0) {
+      root.innerHTML = head + '<div class="bigword">' + esc(item.text) + '</div>' +
+        '<p style="text-align:center" class="muted">' + readingLine(item) + (item.meaning ? ' · ' + esc(item.meaning) : '') + '</p>' +
+        '<div style="text-align:center"><button class="btn teal" id="fsPlay">🔊 播放</button></div>' +
+        '<h3>這個詞你熟嗎？</h3>' +
+        '<button class="opt" data-fam="2">1　我認識</button>' +
+        '<button class="opt" data-fam="1">2　模糊認識</button>' +
+        '<button class="opt" data-fam="0">3　不認識</button>';
+      $('#fsPlay', root).onclick = function () { speakItem(item, subject); };
+      $$('[data-fam]', root).forEach(function (b) {
+        b.onclick = function () {
+          var fam = +b.dataset.fam;
+          var m = recordMastery(item.text, fam === 2);
+          if (fam === 0) m.level = Math.min(m.level, 1);
+          save(); step = 1; draw();
+        };
+      });
+    } else if (step === 1) {
+      var sentence = item.example || (item.kind === 'en' ? 'I can see the _____.' : '我喜歡_____。');
+      var cloze = item.kind === 'en'
+        ? sentence.replace(new RegExp(item.text, 'i'), '_____')
+        : sentence.replace(item.text, '_____');
+      if (cloze === sentence) cloze = sentence + ' _____';
+      var opts = distractors(item, pool, 'text', 3);
+      root.innerHTML = head + '<p style="font-size:1.35rem;text-align:center;font-weight:700">' + esc(cloze) + '</p>' +
+        (item.exampleZh ? '<p class="muted" style="text-align:center">' + esc(item.exampleZh.replace(item.meaning || '', '_____')) + '</p>' : '') +
+        '<div style="text-align:center"><button class="btn teal small" id="fsPlay">🔊 播放句子</button></div><div id="fsOpts">' +
+        opts.map(function (o, i) { return '<button class="opt" data-o="' + esc(o) + '">' + 'ABCD'[i] + '　' + esc(o) + '</button>'; }).join('') + '</div><p id="fsFb"></p>';
+      $('#fsPlay', root).onclick = function () { speak(sentence.replace(item.text, '...'), item.kind === 'en' ? 'en' : langForItem(item, subject)); };
+      bindOptions(root, item.text, function (ok) { totalQ++; if (ok) correct++; recordMastery(item.text, ok); save(); step = 2; setTimeout(draw, 900); });
+    } else if (step === 2) {
+      if (item.kind !== 'en') { step = 3; draw(); return; }
+      var blanks = C.spellingBlanks(item.text);
+      var filled = {};
+      var letters = C.shuffle(blanks.map(function (i) { return item.text[i]; })
+        .concat(C.shuffle('abcdefghijklmnopqrstuvwxyz'.split('')).slice(0, 4)));
+      function renderSpell() {
+        var display = item.text.split('').map(function (ch, i) {
+          if (blanks.indexOf(i) < 0) return '<span>' + esc(ch) + '</span>';
+          return '<span style="color:var(--amber);text-decoration:underline">' + esc(filled[i] || '_') + '</span>';
+        }).join('');
+        root.innerHTML = head + '<div class="bigword">' + display + '</div>' +
+          '<p class="muted" style="text-align:center">' + esc(item.meaning || '') + ' · 點字母補上空格</p>' +
+          '<div class="letter-tiles">' + letters.map(function (l, i) {
+            return '<button class="tile" data-tile="' + i + '">' + esc(l) + '</button>';
+          }).join('') + '</div>' +
+          '<div class="row"><button class="btn ghost small" id="spHint">提示</button>' +
+          '<button class="btn ghost small" id="spUndo">退回一個字母</button>' +
+          '<button class="btn teal small" id="spDone">完成</button></div><p id="fsFb"></p>';
+        $$('[data-tile]', root).forEach(function (b) {
+          b.onclick = function () {
+            var empty = blanks.filter(function (i) { return !filled[i]; })[0];
+            if (empty == null) return;
+            filled[empty] = letters[+b.dataset.tile]; renderSpell();
+          };
+        });
+        $('#spHint', root).onclick = function () {
+          var empty = blanks.filter(function (i) { return !filled[i]; })[0];
+          if (empty != null) { filled[empty] = item.text[empty]; renderSpell(); toast('提示咗一個字母，唔扣分'); }
+        };
+        $('#spUndo', root).onclick = function () {
+          var filledIdx = blanks.filter(function (i) { return filled[i]; });
+          if (filledIdx.length) delete filled[filledIdx[filledIdx.length - 1]];
+          renderSpell();
+        };
+        $('#spDone', root).onclick = function () {
+          var guess = item.text.split('').map(function (ch, i) { return blanks.indexOf(i) >= 0 ? (filled[i] || '_') : ch; }).join('');
+          var ok = C.checkAnswer(item.text, guess);
+          totalQ++; if (ok) correct++;
+          recordMastery(item.text, ok); save();
+          $('#fsFb', root).innerHTML = ok ? '✅ 拼啱喇！' : '唔緊要，正確拼法係 <strong>' + esc(item.text) + '</strong>，入咗待鞏固。';
+          setTimeout(function () { step = 3; draw(); }, 1100);
+        };
+      }
+      renderSpell();
+    } else {
+      var field = item.meaning ? 'meaning' : 'text';
+      var opts2 = distractors(item, pool, field, 3);
+      root.innerHTML = head + '<div class="bigword">' + esc(item.text) + '</div>' +
+        '<p class="muted" style="text-align:center">' + readingLine(item) + '</p><div id="fsOpts">' +
+        opts2.map(function (o, i) { return '<button class="opt" data-o="' + esc(o) + '">' + 'ABCD'[i] + '　' + esc(o) + '</button>'; }).join('') +
+        '</div><p id="fsFb"></p>';
+      bindOptions(root, item[field], function (ok) {
+        totalQ++; if (ok) correct++; recordMastery(item.text, ok); save();
+        idx++; step = 0; setTimeout(draw, 900);
+      });
+    }
+  }
+  draw();
+}
+function bindOptions(root, answer, done) {
+  var answered = false;
+  $$('#fsOpts .opt', root).forEach(function (b) {
+    b.onclick = function () {
+      if (answered) return; answered = true;
+      var ok = b.dataset.o === answer;
+      b.classList.add(ok ? 'right' : 'wrong');
+      $$('#fsOpts .opt', root).forEach(function (x) { if (x.dataset.o === answer) x.classList.add('right'); });
+      var fb = $('#fsFb', root);
+      if (fb) fb.innerHTML = ok ? '✅ 答啱喇，好叻！' : '唔緊要，答案係 <strong>' + esc(answer) + '</strong>，記住佢啦。';
+      done(ok);
+    };
+  });
+}
+function listenQuiz(root, pool, subject, task, book) {
+  var idx = 0, correct = 0;
+  function draw() {
+    if (idx >= pool.length) { practiceDone(root, task, book, correct, pool.length, '聽音選詞'); return; }
+    var item = pool[idx];
+    var opts = distractors(item, pool, 'text', 3);
+    root.innerHTML = '<h2>聽音選詞 ' + (idx + 1) + '/' + pool.length + '</h2>' +
+      '<div style="text-align:center;margin:20px 0"><button class="btn teal" id="lqPlay" style="min-height:76px;font-size:1.2rem">🔊 聽一聽</button></div>' +
+      '<div id="fsOpts">' + opts.map(function (o, i) { return '<button class="opt" data-o="' + esc(o) + '">' + 'ABCD'[i] + '　' + esc(o) + '</button>'; }).join('') +
+      '</div><p id="fsFb"></p>';
+    $('#lqPlay', root).onclick = function () { speakItem(item, subject); };
+    bindOptions(root, item.text, function (ok) { if (ok) correct++; recordMastery(item.text, ok); save(); idx++; setTimeout(draw, 900); });
+  }
+  draw();
+}
+function pinyinQuiz(root, pool, task, book) {
+  var zhPool = pool.filter(function (i) { return i.kind !== 'en' && i.pinyin; });
+  if (!zhPool.length) {
+    root.innerHTML = '<div class="card warm"><h2>普通話拼音練習</h2><p>呢批詞未有拼音資料。可以去分級詞庫包加中文詞，或者編輯詞彙補拼音。</p>' +
+      '<button class="btn block" id="pqBack">返回</button></div>';
+    $('#pqBack', root).onclick = function () { go(task ? 'task' : 'books', task ? { id: task.id } : {}); };
+    return;
+  }
+  var idx = 0, correct = 0;
+  function draw() {
+    if (idx >= zhPool.length) { practiceDone(root, task, book, correct, zhPool.length, '拼音練習'); return; }
+    var item = zhPool[idx];
+    var mode = idx % 3; // 0 hanzi->pinyin, 1 pinyin->hanzi, 2 tone
+    var head = '<h2>普通話拼音 ' + (idx + 1) + '/' + zhPool.length + '</h2>';
+    if (mode === 0) {
+      var opts = distractors(item, zhPool, 'pinyin', 3);
+      root.innerHTML = head + '<div class="bigword">' + esc(item.text) + '</div>' +
+        '<p class="muted" style="text-align:center">邊個係正確拼音？</p><div id="fsOpts">' +
+        opts.map(function (o, i) { return '<button class="opt" data-o="' + esc(o) + '">' + 'ABCD'[i] + '　' + pinyinHTML(o) + '</button>'; }).join('') +
+        '</div><p id="fsFb"></p><div style="text-align:center"><button class="btn teal small" id="pqPlay">🔊 普通話讀一次</button></div>';
+      $('#pqPlay', root).onclick = function () { speak(item.text, 'putonghua'); };
+      bindOptions(root, item.pinyin, function (ok) { if (ok) correct++; recordMastery(item.text, ok); save(); idx++; setTimeout(draw, 900); });
+    } else if (mode === 1) {
+      var opts2 = distractors(item, zhPool, 'text', 3);
+      root.innerHTML = head + '<div class="bigword">' + pinyinHTML(item.pinyin) + '</div>' +
+        '<p class="muted" style="text-align:center">邊個係正確漢字？</p><div id="fsOpts">' +
+        opts2.map(function (o, i) { return '<button class="opt" data-o="' + esc(o) + '">' + 'ABCD'[i] + '　' + esc(o) + '</button>'; }).join('') +
+        '</div><p id="fsFb"></p>';
+      bindOptions(root, item.text, function (ok) { if (ok) correct++; recordMastery(item.text, ok); save(); idx++; setTimeout(draw, 900); });
+    } else {
+      var syl = item.pinyin.split(' ')[0];
+      var toneMap = { 'ā':1,'ē':1,'ī':1,'ō':1,'ū':1,'á':2,'é':2,'í':2,'ó':2,'ú':2,'ǎ':3,'ě':3,'ǐ':3,'ǒ':3,'ǔ':3,'à':4,'è':4,'ì':4,'ò':4,'ù':4 };
+      var tone = 5; for (var i = 0; i < syl.length; i++) if (toneMap[syl[i]]) tone = toneMap[syl[i]];
+      var labels = { 1: '一聲（陰平）', 2: '二聲（陽平）', 3: '三聲（上聲）', 4: '四聲（去聲）', 5: '輕聲' };
+      root.innerHTML = head + '<div class="bigword">' + esc(item.text[0]) + ' <span class="muted" style="font-size:1.4rem">' + pinyinHTML(syl) + '</span></div>' +
+        '<p class="muted" style="text-align:center">第一個字係第幾聲？</p><div id="fsOpts">' +
+        [1, 2, 3, 4].map(function (tn) { return '<button class="opt" data-o="' + labels[tn] + '">' + labels[tn] + '</button>'; }).join('') +
+        '</div><p id="fsFb"></p><div style="text-align:center"><button class="btn teal small" id="pqPlay">🔊 普通話讀一次</button></div>';
+      $('#pqPlay', root).onclick = function () { speak(item.text, 'putonghua'); };
+      bindOptions(root, labels[tone], function (ok) { if (ok) correct++; recordMastery(item.text, ok); save(); idx++; setTimeout(draw, 900); });
+    }
+  }
+  draw();
+}
+function coverWrite(root, pool, subject, task, book) {
+  var idx = 0, correct = 0;
+  function draw() {
+    if (idx >= pool.length) { practiceDone(root, task, book, correct, pool.length, '遮字默寫'); return; }
+    var item = pool[idx];
+    root.innerHTML = '<h2>遮字默寫 ' + (idx + 1) + '/' + pool.length + '</h2>' +
+      '<div class="card" style="text-align:center"><div class="bigword" id="cwWord">' + esc(item.text) + '</div>' +
+      '<p class="muted">' + readingLine(item) + (item.meaning ? ' · ' + esc(item.meaning) : '') + '</p>' +
+      '<button class="btn teal" id="cwCover">記住喇，遮住佢</button></div><div id="cwStage"></div>';
+    $('#cwCover', root).onclick = function () {
+      $('#cwWord', root).textContent = '🙈';
+      $('#cwStage', root).innerHTML = '<label class="flabel">寫返出嚟（打字）</label>' +
+        '<input type="text" id="cwInput" autocomplete="off"><button class="btn block" id="cwCheck" style="margin-top:12px">核對</button><p id="cwFb"></p>';
+      $('#cwInput', root).focus();
+      $('#cwCheck', root).onclick = function () {
+        var guess = $('#cwInput', root).value;
+        var ok = C.checkAnswer(item.text, guess);
+        if (ok) correct++;
+        recordMastery(item.text, ok); save();
+        $('#cwFb', root).innerHTML = ok ? '✅ 寫啱喇！' : '唔緊要，正確係 <strong>' + esc(item.text) + '</strong>（錯因：' + causeLabel(C.errorCause(item.text, guess)) + '）';
+        setTimeout(function () { idx++; draw(); }, 1200);
+      };
+    };
+  }
+  draw();
+}
+function causeLabel(code) {
+  return { correct: '正確', blank: '未作答', 'double-letter': '雙寫字母', vowel: '母音混淆',
+    'missing-letter': '漏字母', 'extra-letter': '多字母', 'letter-order': '字母次序',
+    'missing-or-extra': '漏／多字母', spelling: '拼寫', 'missing-char': '漏字',
+    'extra-char': '多字', 'similar-char': '形近／同音字' }[code] || code;
+}
+function shadowRead(root, pool, subject, task, book) {
+  var idx = 0;
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  function draw() {
+    if (idx >= pool.length) { practiceDone(root, task, book, pool.length, pool.length, '跟讀'); return; }
+    var item = pool[idx];
+    root.innerHTML = '<h2>跟讀 ' + (idx + 1) + '/' + pool.length + '</h2>' +
+      '<div class="bigword">' + esc(item.text) + '</div>' +
+      '<p class="muted" style="text-align:center">' + readingLine(item) + '</p>' +
+      '<div class="row"><button class="btn teal" id="shPlay">🔊 聽示範</button>' +
+      (SR ? '<button class="btn" id="shRec">🎤 我讀一次</button>' : '') + '</div>' +
+      (SR ? '<p id="shResult" class="muted" style="text-align:center"></p>'
+        : '<p class="muted">呢部裝置／瀏覽器唔支援語音辨識，唔會扮做到。可以聽示範跟住讀出聲，自己聽下啱唔啱。</p>') +
+      '<button class="btn block" id="shNext" style="margin-top:14px">下一題</button>';
+    $('#shPlay', root).onclick = function () { speakItem(item, subject); };
+    $('#shNext', root).onclick = function () { idx++; draw(); };
+    if (SR) $('#shRec', root).onclick = function () {
+      var rec = new SR();
+      rec.lang = item.kind === 'en' ? 'en-GB' : (S.settings.voiceLang === 'putonghua' ? 'zh-CN' : 'zh-HK');
+      rec.interimResults = false;
+      $('#shResult', root).textContent = '聆聽中，請讀出嚟…';
+      rec.onresult = function (e) {
+        var heard = e.results[0][0].transcript;
+        var ok = C.checkAnswer(item.text, heard);
+        $('#shResult', root).innerHTML = '聽到你讀：「' + esc(heard) + '」' + (ok ? ' ✅ 好準！' : '，再聽示範試多次啦，唔扣分。');
+        recordMastery(item.text, ok); save();
+      };
+      rec.onerror = function () { $('#shResult', root).textContent = '辨識唔到，可能要俾麥克風權限，或者環境太嘈。再試一次啦。'; };
+      try { rec.start(); } catch (e) { $('#shResult', root).textContent = '啟動唔到麥克風。'; }
+    };
+  }
+  draw();
+}
+
+/* ----- dictation run + score ----- */
+VIEWS.dictate = function (root, p) {
+  var task = taskById(p.taskId);
+  if (!task) { root.innerHTML = '<p>搵唔到任務。</p>'; return; }
+  var items = task.items.filter(function (i) { return i.selected !== false; });
+  if (S.settings.order === 'random') items = C.shuffle(items);
+  if (!items.length) { root.innerHTML = backBtn() + '<p>未有已選詞彙。</p>'; bindBack(root); return; }
+  var idx = 0, results = [], paused = false, timer = null, cancelled = false;
+  function clearTimer() { if (timer) { clearInterval(timer); timer = null; } }
+  function waitSec(sec, onTick) {
+    return new Promise(function (resolve) {
+      if (!S.settings.timerOn) { resolve(); return; }
+      var left = sec; onTick(left);
+      timer = setInterval(function () {
+        if (cancelled) { clearTimer(); resolve(); return; }
+        if (paused) return;
+        left -= 0.25; onTick(Math.max(0, Math.ceil(left)));
+        if (left <= 0) { clearTimer(); resolve(); }
+      }, 250);
+    });
+  }
+  function ringHTML(sec, total, label) {
+    var pct = total ? Math.max(0, Math.min(1, sec / total)) : 0;
+    var circ = 2 * Math.PI * 80;
+    return '<div class="count-ring"><svg width="190" height="190"><circle cx="95" cy="95" r="80" fill="none" stroke="#f3e3c2" stroke-width="14"/>' +
+      '<circle cx="95" cy="95" r="80" fill="none" stroke="#e8a33d" stroke-width="14" stroke-linecap="round" ' +
+      'stroke-dasharray="' + circ + '" stroke-dashoffset="' + (circ * (1 - pct)) + '"/></svg>' +
+      '<div class="count-num">' + sec + '<small>' + esc(label) + '</small></div></div>';
+  }
+  function drawShell(inner) {
+    root.innerHTML = '<div class="row" style="align-items:center"><button class="btn ghost small noflex" id="dQuit">‹ 離開</button>' +
+      '<h2 style="flex:1;text-align:center;margin:0">默書進行中</h2><span class="badge soft noflex">第 ' + (idx + 1) + ' 題</span></div>' +
+      '<div class="row"><strong>第 ' + (idx + 1) + ' 題</strong><span class="muted" style="text-align:right">共 ' + items.length + ' 題</span></div>' +
+      '<div class="progress"><i style="width:' + (idx / items.length * 100) + '%"></i></div>' +
+      '<div class="card" id="dStage">' + inner + '</div>' +
+      '<button class="btn ghost block" id="dPause">⏸ 暫停</button>';
+    $('#dQuit', root).onclick = function () {
+      confirmBox('離開默書？', '今次進度唔會保存。', '離開').then(function (ok) {
+        if (ok) { cancelled = true; clearTimer(); stopSpeak(); go('task', { id: task.id }); }
+      });
+    };
+    $('#dPause', root).onclick = function () {
+      paused = !paused;
+      this.textContent = paused ? '▶ 繼續' : '⏸ 暫停';
+      if (paused) stopSpeak();
+    };
+  }
+  function runItem() {
+    if (cancelled) return;
+    if (idx >= items.length) { finish(); return; }
+    var item = items[idx];
+    var isSentence = item.text.length > 12 || /[。！？.!?]/.test(item.text);
+    var repeats = isSentence ? S.settings.sentRepeat : S.settings.wordRepeat;
+    var readText = item.text;
+    if (isSentence && S.settings.readPunct) {
+      readText = readText.replace(/。/g, '。句號').replace(/，/g, '，逗號').replace(/！/g, '！感嘆號').replace(/？/g, '？問號');
+    }
+    var rep = 0;
+    function listenPhase() {
+      rep++;
+      drawShell('<h3 style="text-align:center">留心聆聽</h3><p style="text-align:center"><span class="badge teal">第 ' + rep + ' 次</span></p>' +
+        '<div id="dRing">' + ringHTML(3, 3, '秒') + '</div>' +
+        '<div class="wave"><i></i><i style="animation-delay:.15s"></i><i style="animation-delay:.3s"></i><i style="animation-delay:.45s"></i><i style="animation-delay:.6s"></i></div>' +
+        '<p style="text-align:center"><strong>請先聆聽</strong><br><span class="muted">詞彙共讀 ' + repeats + ' 次 ' +
+        Array.from({ length: repeats }, function (_, i) { return i < rep ? '●' : '○'; }).join(' ') + '</span></p>');
+      var lang = langForItem(item, task.subject);
+      var speakOnce = function () {
+        if (S.settings.voiceLang === 'both' && item.kind !== 'en' && task.subject !== 'en') {
+          return speak(readText, 'putonghua').then(function () { return speak(readText, 'yue'); });
+        }
+        return speak(readText, lang);
+      };
+      waitSec(1, function (s) { var r = $('#dRing', root); if (r) r.innerHTML = ringHTML(Math.max(s, 1), 3, '秒'); })
+        .then(speakOnce)
+        .then(function () {
+          if (cancelled) return;
+          if (rep < repeats) {
+            return waitSec(S.settings.repeatGap, function (s) {
+              var r = $('#dRing', root); if (r) r.innerHTML = ringHTML(s, S.settings.repeatGap, '秒後重讀');
+            }).then(listenPhase);
+          }
+          writePhase(item);
+        });
+    }
+    function writePhase(item) {
+      var writeSec = Math.max(8, item.text.replace(/\s/g, '').length * S.settings.writeSecPerChar);
+      drawShell('<h3 style="text-align:center">而家寫低佢</h3><div id="dRing">' + ringHTML(writeSec, writeSec, '秒書寫時間') + '</div>' +
+        '<p class="muted" style="text-align:center">寫喺默書簿，或者用打字模式。唔使急，寫完撳下面。</p>' +
+        '<button class="btn block" id="dWritten">寫完喇</button>');
+      var done = false;
+      $('#dWritten', root).onclick = function () { if (!done) { done = true; clearTimer(); answerPhase(item); } };
+      if (S.settings.timerOn) {
+        waitSec(writeSec, function (s) { var r = $('#dRing', root); if (r) r.innerHTML = ringHTML(s, writeSec, '秒書寫時間'); })
+          .then(function () { if (!done && !cancelled) { done = true; answerPhase(item); } });
+      } else {
+        var ring = $('#dRing', root);
+        if (ring) ring.innerHTML = '<p style="text-align:center;font-size:1.2rem">✍️ 慢慢寫，寫完撳下面<br><span class="muted small">書寫計時已關閉</span></p>';
+      }
+    }
+    function answerPhase(item) {
+      if (S.settings.dictMode === 'type') {
+        drawShell('<h3 style="text-align:center">打字作答</h3><label class="flabel">你寫嘅答案</label>' +
+          '<input type="text" id="dInput" autocomplete="off" style="font-size:1.3rem;text-align:center">' +
+          '<button class="btn block" id="dCheck" style="margin-top:14px">核對</button><p id="dFb"></p>');
+        $('#dInput', root).focus();
+        $('#dCheck', root).onclick = function () {
+          var guess = $('#dInput', root).value;
+          var ok = C.checkAnswer(item.text, guess);
+          results.push({ text: item.text, given: guess, ok: ok, cause: C.errorCause(item.text, guess) });
+          $('#dFb', root).innerHTML = ok ? '✅ 寫啱喇！' : '正確係 <strong>' + esc(item.text) + '</strong>，唔緊要，入錯題本慢慢練。';
+          setTimeout(function () { idx++; runItem(); }, 1200);
+        };
+      } else {
+        drawShell('<h3 style="text-align:center">對下答案</h3><div class="bigword">' + esc(item.text) + '</div>' +
+          '<p class="muted" style="text-align:center">' + readingLine(item) + (item.meaning ? ' · ' + esc(item.meaning) : '') + '</p>' +
+          '<div class="row"><button class="btn teal" id="dRight">✅ 寫對了</button>' +
+          '<button class="btn ghost" id="dWrong">寫錯了，入錯題本</button></div>');
+        $('#dRight', root).onclick = function () { results.push({ text: item.text, given: item.text, ok: true, cause: 'correct' }); idx++; runItem(); };
+        $('#dWrong', root).onclick = function () { results.push({ text: item.text, given: '', ok: false, cause: 'similar-char' }); idx++; runItem(); };
+      }
+    }
+    listenPhase();
+  }
+  function finish() {
+    var right = results.filter(function (r) { return r.ok; }).length;
+    var score = results.length ? Math.round(right / results.length * 100) : 0;
+    task.lastScore = score;
+    results.forEach(function (r) {
+      recordMastery(r.text, r.ok);
+      if (!r.ok) {
+        var existing = S.wrong.filter(function (w) { return w.profile === S.activeProfile && w.text === r.text; })[0];
+        if (existing) { existing.count = (existing.count || 1) + 1; existing.cause = r.cause; existing.nextReview = C.addDays(C.todayStr(), 1); existing.streak = 0; }
+        else S.wrong.push({ id: C.uid('wrong'), profile: S.activeProfile, text: r.text, cause: r.cause,
+          count: 1, streak: 0, nextReview: C.addDays(C.todayStr(), 1), fromTask: task.title });
+      } else {
+        var w = S.wrong.filter(function (x) { return x.profile === S.activeProfile && x.text === r.text; })[0];
+        if (w) { w.streak = (w.streak || 0) + 1; w.nextReview = C.nextReviewDate(C.todayStr(), w.streak); }
+      }
+    });
+    logActivity('dictation', task.title + ' ' + score);
+    addStars(5 + right, '默書完成');
+    save();
+    go('score', { taskId: task.id, results: results, score: score });
+  }
+  runItem();
+};
+VIEWS.score = function (root, p) {
+  var task = taskById(p.taskId);
+  var results = p.results || [];
+  var right = results.filter(function (r) { return r.ok; }).length;
+  var wrong = results.length - right;
+  var html = '<h2 style="text-align:center">默書得分</h2><div class="card warm" style="text-align:center">' + LAMB_SVG +
+    '<p>今次默書對了</p><div style="font-size:3.4rem;font-weight:800;color:var(--brown)">' + right +
+    '<span class="muted" style="font-size:1.4rem">/' + results.length + '</span></div>' +
+    '<div class="grid4" style="grid-template-columns:1fr 1fr 1fr">' +
+    '<div class="card" style="margin:0"><strong style="color:var(--green);font-size:1.5rem">' + right + '</strong><br>對了</div>' +
+    '<div class="card" style="margin:0"><strong style="color:var(--red);font-size:1.5rem">' + wrong + '</strong><br>錯了</div>' +
+    '<div class="card" style="margin:0"><strong style="color:var(--amber);font-size:1.5rem">' + p.score + '</strong><br>得分</div></div>' +
+    '<div class="progress" style="margin-top:12px"><i style="width:' + p.score + '%"></i></div>' +
+    '<p class="muted">' + (wrong === 0 ? '全部寫啱，太叻喇！🌟' : '錯咗嘅已經入錯題本，按複習日子慢慢練返，唔扣星。') + '</p></div>' +
+    '<h3>今次題目</h3>' + results.map(function (r, i) {
+      return '<div class="list-item" style="background:' + (r.ok ? '#eef7f0' : '#fdf0ee') + '">' +
+        '<span class="badge ' + (r.ok ? 'teal' : '') + ' noflex">' + (i + 1) + '</span>' +
+        '<div class="grow"><strong>' + esc(r.text) + '</strong>' +
+        (!r.ok && r.given ? '<div class="muted small">你寫：' + esc(r.given) + ' · 錯因：' + esc(causeLabel(r.cause)) + '</div>' : '') +
+        '</div><span style="font-size:1.4rem">' + (r.ok ? '✅' : '❌') + '</span></div>';
+    }).join('') +
+    '<button class="btn block" id="scoreShare" style="margin-top:14px">📤 分享成績</button>' +
+    '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="scorePrint">🖨️ 列印改正紙</button>' +
+    '<button class="btn ghost small" id="scoreReceipt">🧾 完成回條 QR</button></div>' +
+    '<button class="btn teal block" id="scoreBack" style="margin-top:10px">返回默書</button>';
+  root.innerHTML = html;
+  $('#scoreBack', root).onclick = function () { go('task', { id: p.taskId }); };
+  $('#scoreShare', root).onclick = function () {
+    var text = '《' + (task ? task.title : '默書') + '》得分 ' + p.score + '（對 ' + right + '/' + results.length + '）— 默書詞書小管家';
+    if (navigator.share) navigator.share({ title: '默書成績', text: text }).catch(function () {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('成績摘要已複製'); });
+  };
+  $('#scorePrint', root).onclick = function () { if (task) printTaskList(task); };
+  $('#scoreReceipt', root).onclick = function () {
+    var payload = { type: 'receipt', title: task ? task.title : '默書', date: C.todayStr(),
+      score: p.score, right: right, total: results.length, nick: profile().name };
+    var code = C.encodeShare(payload);
+    var m = modal('<h2>完成回條</h2><p class="muted">家長／教師用呢個 App「我的 → 匯入回條」掃描或貼碼記錄成績。回條包檔案暱稱、任務名、日期同分數。</p>' +
+      '<div class="qr-box"><canvas id="rcCanvas"></canvas></div>' +
+      '<textarea readonly>' + esc(code) + '</textarea><button class="btn block" id="rcClose">關閉</button>');
+    try { drawQR($('#rcCanvas', m), code); } catch (e) {}
+    $('#rcClose', m).onclick = closeModal;
+  };
+};
+
+/* ----- handwriting grading (BYOK or manual) ----- */
+VIEWS.grade = function (root, p) {
+  var task = taskById(p.taskId);
+  if (!task) { root.innerHTML = '<p>搵唔到任務。</p>'; return; }
+  var items = task.items.filter(function (i) { return i.selected !== false; });
+  root.innerHTML = backBtn() + '<h2>影相改默書</h2>' +
+    '<div class="card warm"><strong>公開版講明先：</strong>冇 Muse AI 後端。影手寫相後，可以用自備 AI Key（BYOK，逐次同意先傳相）辨識，' +
+    '或者用人手改卷模式逐題撳對／錯。手寫辨識準確度受字跡同影相影響，低信心題目必須人手確認先入分，唔會扮全自動改卷。</div>' +
+    '<div class="row"><button class="btn" id="gPhoto">📷 影手寫默書相</button>' +
+    '<button class="btn ghost" id="gManual">✋ 人手改卷</button></div>' +
+    '<input type="file" id="gFile" accept="image/*" capture="environment" class="sr-only">' +
+    '<div id="gStage" style="margin-top:14px"></div>';
+  bindBack(root, 'task');
+  var bb = $('[data-act=back]', root); if (bb) bb.onclick = function () { go('task', { id: task.id }); };
+  function renderGrading(rows, photoUrl) {
+    var stage = $('#gStage', root);
+    stage.innerHTML = (photoUrl ? '<img class="photo" src="' + photoUrl + '" alt="手寫默書相">' : '') +
+      '<h3>逐題確認</h3><p class="muted small">核對每一題，改判到正確先入分。</p>' +
+      rows.map(function (r, i) {
+        return '<div class="list-item"><span class="badge teal noflex">' + (i + 1) + '</span>' +
+          '<div class="grow"><strong>' + esc(r.target) + '</strong>' +
+          (r.heard ? '<div class="muted small">辨識到：「' + esc(r.heard) + '」' +
+            (r.confidence != null ? ' · 信心 ' + Math.round(r.confidence * 100) + '%' : '') + '</div>' : '') +
+          '</div><div class="seg noflex" style="min-width:170px">' +
+          '<button data-gr="' + i + '" data-v="1" class="' + (r.ok ? 'on' : '') + '">✅ 對</button>' +
+          '<button data-gr="' + i + '" data-v="0" class="' + (!r.ok ? 'on' : '') + '">❌ 錯</button></div></div>';
+      }).join('') +
+      '<button class="btn block" id="gFinish" style="margin-top:14px">確認入分</button>';
+    $$('[data-gr]', stage).forEach(function (b) {
+      b.onclick = function () { rows[+b.dataset.gr].ok = b.dataset.v === '1'; renderGrading(rows, photoUrl); };
+    });
+    $('#gFinish', stage).onclick = function () {
+      var results = rows.map(function (r) {
+        return { text: r.target, given: r.heard || '', ok: r.ok, cause: r.ok ? 'correct' : C.errorCause(r.target, r.heard || '') };
+      });
+      var right = results.filter(function (r) { return r.ok; }).length;
+      var score = results.length ? Math.round(right / results.length * 100) : 0;
+      task.lastScore = score;
+      results.forEach(function (r) {
+        recordMastery(r.text, r.ok);
+        if (!r.ok && !S.wrong.some(function (w) { return w.profile === S.activeProfile && w.text === r.text; })) {
+          S.wrong.push({ id: C.uid('wrong'), profile: S.activeProfile, text: r.text, cause: r.cause,
+            count: 1, streak: 0, nextReview: C.addDays(C.todayStr(), 1), fromTask: task.title });
+        }
+      });
+      logActivity('dictation', task.title + ' 改卷 ' + score); addStars(5 + right, '改卷完成'); save();
+      go('score', { taskId: task.id, results: results, score: score });
+    };
+  }
+  $('#gManual', root).onclick = function () {
+    renderGrading(items.map(function (i) { return { target: i.text, heard: '', ok: true, confidence: null }; }), null);
+  };
+  $('#gPhoto', root).onclick = function () { $('#gFile', root).click(); };
+  $('#gFile', root).onchange = function (e) {
+    var f = e.target.files[0]; if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var dataUrl = reader.result;
+      var stage = $('#gStage', root);
+      var hasKey = (S.settings.byok || []).some(function (k) { return k.key && k.endpoint; });
+      stage.innerHTML = '<img class="photo" src="' + dataUrl + '" alt="手寫默書相">' +
+        '<div class="checkrow"><input type="checkbox" id="gConsent" style="width:28px;height:28px">' +
+        '<div class="grow"><strong>我同意將呢張相傳去我設定嘅 AI 供應商辨識手寫</strong>' +
+        '<div class="muted small">唔同意就用人手改卷，唔會傳相。' + (hasKey ? '' : '（未設定 AI Key，請去「我的 → AI Key」設定）') + '</div></div></div>' +
+        '<button class="btn block" id="gAI">用自備 AI Key 辨識</button><p id="gStatus" class="muted"></p>';
+      $('#gAI', stage).onclick = function () {
+        var cfg = (S.settings.byok || []).filter(function (k) { return k.key && k.endpoint; })[0];
+        var status = $('#gStatus', stage);
+        if (!cfg) { status.textContent = '未設定 AI Key，可以用人手改卷。'; return; }
+        if (!$('#gConsent', stage).checked) { status.textContent = '請先勾選同意，先會傳相。'; return; }
+        status.textContent = '辨識中…';
+        byokVision(cfg,
+          'This is a photo of handwritten dictation answers. Target words in order: ' +
+          JSON.stringify(items.map(function (i) { return i.text; })) +
+          '. For each target, read the handwritten answer. Reply ONLY JSON: ' +
+          '{"rows":[{"target":"...","heard":"...","ok":true,"confidence":0.0}]}. ' +
+          'If unreadable, heard="" and confidence low.',
+          dataUrl).then(function (txt) {
+          var parsed = parseAIJson(txt);
+          if (!parsed || !parsed.rows) throw new Error('AI 回覆冇可用結果');
+          var rows = items.map(function (item, i) {
+            var r = parsed.rows[i] || {};
+            return { target: item.text, heard: String(r.heard || ''), ok: !!r.ok,
+              confidence: typeof r.confidence === 'number' ? r.confidence : null };
+          });
+          renderGrading(rows, dataUrl);
+        }).catch(function (err) {
+          status.innerHTML = '辨識失敗：' + esc(err.message || err) + '。可以改用人手改卷。';
+        });
+      };
+    };
+    reader.readAsDataURL(f);
+  };
+};
+
+/* ----- wrong book / review ----- */
+VIEWS.wrong = function (root, p) {
+  var mine = S.wrong.filter(function (w) { return w.profile === S.activeProfile; });
+  var due = mine.filter(function (w) { return w.nextReview && w.nextReview <= C.todayStr(); });
+  var html = backBtn() + '<h2>' + esc(t('wrongBook')) + '</h2>' +
+    '<div class="card warm"><strong>待複習 ' + due.length + ' 個</strong> · 錯題本共 ' + mine.length + ' 個。' +
+    '按 1／3／7／14／30 日間隔重溫，連續答啱會拉長間隔，唔扣星。</div>';
+  if (due.length) html += '<button class="btn block" id="reviewNow">🔁 而家複習到期錯題</button>';
+  if (!mine.length) html += '<div class="card" style="text-align:center">' + LAMB_SVG + '<p>錯題本係空嘅，做得好！繼續保持。</p></div>';
+  html += mine.map(function (w) {
+    var e = enrich(w.text);
+    return '<div class="list-item"><div class="grow"><strong style="font-size:1.15rem">' + esc(w.text) + '</strong>' +
+      '<div class="muted small">' + readingLine(e) + ' · 錯因：' + esc(causeLabel(w.cause)) +
+      ' · 錯過 ' + (w.count || 1) + ' 次 · 下次複習 ' + esc(w.nextReview || '-') + '</div></div>' +
+      '<button class="icon-btn" data-wplay="' + esc(w.text) + '" aria-label="播放">🔊</button>' +
+      '<button class="icon-btn" data-wdel="' + w.id + '" aria-label="刪除">🗑️</button></div>';
+  }).join('');
+  root.innerHTML = html;
+  bindBack(root);
+  $$('[data-wplay]', root).forEach(function (b) { b.onclick = function () { speakItem(enrich(b.dataset.wplay), 'zh'); }; });
+  $$('[data-wdel]', root).forEach(function (b) {
+    b.onclick = function () { S.wrong = S.wrong.filter(function (w) { return w.id !== b.dataset.wdel; }); save(); render(); };
+  });
+  var rn = $('#reviewNow', root);
+  if (rn) rn.onclick = function () {
+    var task = { id: C.uid('task'), profile: S.activeProfile, title: '錯題複習', subject: 'zh',
+      date: C.todayStr(), joinReview: true, lastScore: null,
+      items: due.map(function (w) { var e = enrich(w.text); e.id = C.uid('w'); e.selected = true; return e; }) };
+    S.tasks.push(task); save(); go('dictate', { taskId: task.id });
+  };
+};
+
+/* ----- countdown plan / calendar ----- */
+VIEWS.plan = function (root, p) {
+  var tasks = myTasks().slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  var task = p.taskId ? taskById(p.taskId) : tasks[0];
+  var html = backBtn() + '<h2>倒數溫習計劃</h2>';
+  if (!task) { root.innerHTML = html + '<p>未有任務，先建立默書任務。</p>'; bindBack(root); return; }
+  var plan = C.countdownPlan(task.date, C.todayStr());
+  html += '<label class="flabel">揀任務</label><select id="planTask">' +
+    tasks.map(function (x) { return '<option value="' + x.id + '" ' + (x.id === task.id ? 'selected' : '') + '>' + esc(x.title) + '（' + esc(x.date) + '）</option>'; }).join('') + '</select>' +
+    '<div class="card warm"><strong>' + esc(task.title) + '</strong> · ' + esc(fmtDate(task.date)) +
+    (plan.daysLeft > 0 ? ' · 仲有 ' + plan.daysLeft + ' 日' : plan.daysLeft === 0 ? ' · 就係今日' : ' · 已過期') + '</div>' +
+    plan.plan.map(function (step) {
+      return '<div class="list-item" style="' + (step.state === 'today' ? 'background:#fff0d2;border-color:var(--gold)' : '') + '">' +
+        '<span class="badge ' + (step.state === 'today' ? '' : 'soft') + ' noflex">D-' + step.offset + '</span>' +
+        '<div class="grow"><strong>' + esc(step.label) + '</strong><div class="muted small">' + esc(fmtDate(step.date)) +
+        (step.state === 'today' ? ' · 今日做' : step.state === 'past' ? ' · 已過' : '') + '</div></div>' +
+        (step.state !== 'past' ? '<button class="btn teal small noflex" data-plan-go="' + step.offset + '">開始</button>' : '') + '</div>';
+    }).join('') +
+    '<h3>日曆</h3><div class="card">' + tasks.map(function (x) {
+      return '<div class="list-item"><span class="badge soft noflex">' + esc(x.date) + '</span><div class="grow">' +
+        esc(x.title) + '（' + esc(subjectLabel(x.subject)) + '）</div></div>';
+    }).join('') + '</div>' +
+    '<button class="btn ghost block" id="icsBtn">📅 匯出 .ics 日曆提醒</button>';
+  root.innerHTML = html;
+  bindBack(root);
+  $('#planTask', root).onchange = function () { go('plan', { taskId: this.value }); };
+  $$('[data-plan-go]', root).forEach(function (b) {
+    b.onclick = function () {
+      var off = +b.dataset.planGo;
+      if (off === 0) go('dictate', { taskId: task.id });
+      else if (off === 3) go('recognize', { taskId: task.id });
+      else go('practice', { taskId: task.id });
+    };
+  });
+  $('#icsBtn', root).onclick = function () {
+    var lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Dictation Wordbook HK//EN'];
+    tasks.forEach(function (x) {
+      var d = x.date.replace(/-/g, '');
+      lines.push('BEGIN:VEVENT', 'UID:' + x.id + '@dictation-wordbook-hk',
+        'DTSTART;VALUE=DATE:' + d, 'SUMMARY:默書：' + x.title, 'END:VEVENT');
+      C.reviewDates(x.date).forEach(function (rd, i) {
+        lines.push('BEGIN:VEVENT', 'UID:' + x.id + '-r' + i + '@dictation-wordbook-hk',
+          'DTSTART;VALUE=DATE:' + rd.replace(/-/g, ''), 'SUMMARY:複習：' + x.title, 'END:VEVENT');
+      });
+    });
+    lines.push('END:VCALENDAR');
+    downloadFile('dictation-calendar.ics', lines.join('\r\n'), 'text/calendar');
+    toast('日曆檔已下載，可匯入手機日曆');
+  };
+};
+function downloadFile(name, content, type) {
+  var blob = content instanceof Blob ? content : new Blob([content], { type: type || 'text/plain;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 800);
+}
+
+/* ----- packs / reading / pair ----- */
+VIEWS.packs = function (root) {
+  root.innerHTML = backBtn() + '<h2>分級詞庫包</h2><p class="muted">常用詞參考包，唔係官方課程詞表。加入前可預覽勾選。</p>' +
+    DATA.PACKS.map(function (pack) {
+      return '<div class="list-item"><div class="grow"><strong>' + esc(pack.name) + '</strong>' +
+        '<div class="muted small">' + esc(pack.grade) + ' · ' + pack.words.length + ' 詞 · ' + esc(pack.kind) + '</div></div>' +
+        '<button class="btn teal small noflex" data-pack="' + pack.id + '">預覽加入</button></div>';
+    }).join('');
+  bindBack(root);
+  $$('[data-pack]', root).forEach(function (b) {
+    b.onclick = function () {
+      var pack = DATA.PACKS.filter(function (x) { return x.id === b.dataset.pack; })[0];
+      var m = modal('<h2>' + esc(pack.name) + '</h2><p class="muted">勾選要加入嘅詞（預設全選）。</p>' +
+        '<div style="max-height:40vh;overflow:auto">' + pack.words.map(function (w, i) {
+          var e = enrich(w);
+          return '<label class="checkrow"><input type="checkbox" data-pw="' + i + '" checked style="width:26px;height:26px">' +
+            '<span class="grow"><strong>' + esc(w) + '</strong> <span class="muted small">' + readingLine(e) +
+            (e.meaning ? ' · ' + esc(e.meaning) : '') + '</span></span></label>';
+        }).join('') + '</div>' +
+        '<div class="row" style="margin-top:12px"><button class="btn ghost" id="pkBook">加入詞書</button>' +
+        '<button class="btn" id="pkTask">建立默書任務</button></div>');
+      function chosen() {
+        return $$('[data-pw]', m).filter(function (c) { return c.checked; }).map(function (c) { return pack.words[+c.dataset.pw]; });
+      }
+      $('#pkTask', m).onclick = function () {
+        var words = chosen(); if (!words.length) { toast('請揀最少一個詞'); return; }
+        closeModal();
+        saveTask({ title: pack.name + ' 默書', subject: pack.subject === 'py' ? 'py' : pack.subject,
+          date: C.addDays(C.todayStr(), 3), joinReview: true }, words);
+      };
+      $('#pkBook', m).onclick = function () {
+        var words = chosen(); if (!words.length) { toast('請揀最少一個詞'); return; }
+        var book = { id: C.uid('book'), profile: S.activeProfile, title: pack.name, cover: Math.floor(Math.random() * 6),
+          words: words.map(function (w) { var e = enrich(w); e.id = C.uid('w'); e.selected = true; return e; }) };
+        S.books.push(book); save(); closeModal(); toast('已加入詞書'); go('book', { id: book.id });
+      };
+    };
+  });
+};
+VIEWS.reading = function (root) {
+  root.innerHTML = backBtn() + '<h2>閱讀查詞</h2>' +
+    '<p class="muted">貼一段英文或中文文章，撳唔識嘅字查意思讀音，一鍵加入詞書。查唔到會誠實標示，可手填意思。</p>' +
+    '<textarea id="readText" placeholder="The sun rises in the morning, so we eat breakfast at seven o&#39;clock."></textarea>' +
+    '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="readSample">用示範文章</button>' +
+    '<button class="btn teal small" id="readGo">開始閱讀</button>' +
+    '<button class="btn ghost small" id="readAloud">🔊 全文朗讀</button></div>' +
+    '<div id="readStage" style="margin-top:14px"></div>';
+  bindBack(root);
+  $('#readSample', root).onclick = function () {
+    $('#readText', root).value = 'The sun rises in the morning, so we eat breakfast at seven o\'clock. My sister is brave and kind. We learn together at school.';
+  };
+  function renderReading() {
+    var text = $('#readText', root).value.trim();
+    if (!text) { toast('請先貼文章'); return; }
+    var stage = $('#readStage', root);
+    var sentences = text.split(/(?<=[.!?。！？])\s+/);
+    stage.innerHTML = '<div class="card reading">' + sentences.map(function (sent, si) {
+      var words = sent.split(/(\s+)/).map(function (tok) {
+        if (/^\s+$/.test(tok) || !tok) return tok;
+        var clean = tok.replace(/[^A-Za-z\u4e00-\u9fff']/g, '');
+        if (!clean) return esc(tok);
+        if (/[\u4e00-\u9fff]/.test(clean)) {
+          return clean.split('').map(function (ch) { return '<span class="w" data-w="' + esc(ch) + '">' + esc(ch) + '</span>'; }).join('');
+        }
+        return '<span class="w" data-w="' + esc(clean) + '">' + esc(tok) + '</span>';
+      }).join('');
+      return '<span class="sent" data-sent="' + si + '">' + words + '</span> ';
+    }).join('') + '</div><div id="wordCard"></div>';
+    $$('.w', stage).forEach(function (n) {
+      n.onclick = function () { showWordCard(n.dataset.w); };
+    });
+    function showWordCard(w) {
+      var e = enrich(w);
+      var known = e.meaning || e.pinyin || e.phonetic;
+      $('#wordCard', stage).innerHTML = '<div class="card warm"><div class="bigword" style="font-size:2rem">' + esc(w) + '</div>' +
+        '<p style="text-align:center" class="muted">' + (known ? readingLine(e) + (e.meaning ? ' · ' + esc(e.meaning) : '')
+          : '本機詞庫查唔到呢個詞，可以手填意思再加入詞書。') + '</p>' +
+        (e.example ? '<p style="text-align:center">' + esc(e.example) + '<br><span class="muted">' + esc(e.exampleZh) + '</span></p>' : '') +
+        '<label class="flabel">意思（可修改）</label><input type="text" id="wcMeaning" value="' + esc(e.meaning || '') + '">' +
+        '<div class="row" style="margin-top:12px"><button class="btn teal small" id="wcPlay">🔊 讀音</button>' +
+        '<button class="btn small" id="wcAdd">加入詞書</button></div></div>';
+      $('#wcPlay', stage).onclick = function () { speakItem(e, 'zh'); };
+      $('#wcAdd', stage).onclick = function () {
+        var books = myBooks();
+        var book = books[0];
+        if (!book) { book = { id: C.uid('book'), profile: S.activeProfile, title: '我的生詞本', cover: 0, words: [] }; S.books.push(book); }
+        if (book.words.some(function (x) { return x.text.toLowerCase() === w.toLowerCase(); })) { toast('詞書已經有呢個詞'); return; }
+        var item = enrich(w); item.id = C.uid('w'); item.selected = true;
+        item.meaning = $('#wcMeaning', stage).value.trim() || item.meaning;
+        book.words.push(item); save(); toast('已加入「' + book.title + '」');
+      };
+    }
+  }
+  $('#readGo', root).onclick = renderReading;
+  $('#readAloud', root).onclick = function () {
+    var text = $('#readText', root).value.trim();
+    if (!text) { toast('請先貼文章'); return; }
+    renderReading();
+    var sentences = text.split(/(?<=[.!?。！？])\s+/);
+    var chain = Promise.resolve();
+    sentences.forEach(function (sent, si) {
+      chain = chain.then(function () {
+        $$('.sent', root).forEach(function (n) { n.classList.toggle('on', +n.dataset.sent === si); });
+        return speak(sent, /[\u4e00-\u9fff]/.test(sent) ? langForItem({ kind: 'zh' }, 'zh') : 'en');
+      });
+    });
+    chain.then(function () { $$('.sent', root).forEach(function (n) { n.classList.remove('on'); }); });
+  };
+};
+VIEWS.pair = function (root) {
+  var tasks = myTasks();
+  var items = tasks.length ? tasks[0].items.filter(function (i) { return i.selected !== false; }) : [];
+  root.innerHTML = backBtn() + '<h2>親子雙人</h2>' +
+    '<div class="grid2"><div class="entry" id="pairRead"><span class="ic">👨‍👩‍👧</span>家長讀 · 小朋友寫</div>' +
+    '<div class="entry" id="pairMatch"><span class="ic">🃏</span>配對卡小遊戲</div></div><div id="pairStage" style="margin-top:14px"></div>';
+  bindBack(root);
+  $('#pairRead', root).onclick = function () {
+    if (!items.length) { toast('先建立默書任務'); return; }
+    var idx = 0, readerIsParent = true;
+    var stage = $('#pairStage', root);
+    function draw() {
+      if (idx >= items.length) {
+        stage.innerHTML = '<div class="card warm" style="text-align:center">' + LAMB_SVG + '<h3>完成喇，好合作！</h3></div>';
+        addStars(5, '親子雙人完成'); save(); return;
+      }
+      var item = items[idx];
+      stage.innerHTML = '<div class="card" style="text-align:center"><p><span class="badge">' +
+        (readerIsParent ? '家長讀' : '小朋友讀') + '</span> <span class="badge teal">' +
+        (readerIsParent ? '小朋友寫' : '家長寫') + '</span></p>' +
+        '<div class="bigword" id="pairWord">🙈</div>' +
+        '<p class="muted">讀嗰位撳「顯示詞語」讀出嚟，寫嗰位寫低，之後對答案。唔計輸贏。</p>' +
+        '<div class="row"><button class="btn ghost small" id="pairShow">顯示詞語</button>' +
+        '<button class="btn teal small" id="pairSwap">交換角色</button>' +
+        '<button class="btn small" id="pairNext">下一題</button></div></div>';
+      $('#pairShow', stage).onclick = function () { $('#pairWord', stage).textContent = item.text; };
+      $('#pairSwap', stage).onclick = function () { readerIsParent = !readerIsParent; draw(); };
+      $('#pairNext', stage).onclick = function () { idx++; draw(); };
+    }
+    draw();
+  };
+  $('#pairMatch', root).onclick = function () {
+    var pool = [];
+    myBooks().forEach(function (b) { pool = pool.concat(b.words); });
+    pool = pool.filter(function (i) { return i.meaning; });
+    if (pool.length < 3) pool = DATA.EN.slice(0, 8).map(function (w) { return enrich(w[0]); });
+    var chosen = C.shuffle(pool).slice(0, 4);
+    var cards = C.shuffle(chosen.map(function (i) { return { key: i.text, label: i.text }; })
+      .concat(chosen.map(function (i) { return { key: i.text, label: i.meaning }; })));
+    var stage = $('#pairStage', root);
+    var open = [], matched = 0;
+    stage.innerHTML = '<p class="muted">撳兩張卡，英文配中文意思。配錯唔扣分，慢慢嚟。</p><div class="grid2">' +
+      cards.map(function (c, i) { return '<button class="opt" data-card="' + i + '" style="text-align:center;min-height:76px">🃏</button>'; }).join('') + '</div>';
+    $$('[data-card]', stage).forEach(function (btn) {
+      btn.onclick = function () {
+        var i = +btn.dataset.card;
+        if (btn.classList.contains('right') || open.indexOf(i) >= 0) return;
+        btn.textContent = cards[i].label; open.push(i);
+        if (open.length === 2) {
+          var a = open[0], b = open[1];
+          if (cards[a].key === cards[b].key) {
+            $$('[data-card]', stage).forEach(function (x) { if (+x.dataset.card === a || +x.dataset.card === b) x.classList.add('right'); });
+            matched++; open = [];
+            if (matched === chosen.length) { toast('全部配啱，好叻！🌟'); addStars(5, '配對完成'); save(); }
+          } else {
+            setTimeout(function () {
+              $$('[data-card]', stage).forEach(function (x) { if (+x.dataset.card === a || +x.dataset.card === b) x.textContent = '🃏'; });
+              open = [];
+            }, 900);
+          }
+        }
+      };
+    });
+  };
+};
+
+/* ----- wordbooks ----- */
+VIEWS.books = function (root) {
+  var books = myBooks();
+  var allWords = [];
+  books.forEach(function (b) { allWords = allWords.concat(b.words); });
+  var toLearn = allWords.filter(function (w) { var m = S.mastery[masteryKey(w.text)]; return !m || m.level === 0; }).length;
+  var toConsolidate = allWords.filter(function (w) { var m = S.mastery[masteryKey(w.text)]; return m && m.level > 0 && m.level < 3; }).length;
+  var html = '<h2>自建詞書 <span class="muted" style="font-size:.9rem">' + books.length + ' 本</span></h2>' +
+    '<div class="card brown"><h3 style="margin-top:0">' + esc(greeting()) + '，準備好學單詞了嗎？</h3>' +
+    '<div class="grid4" style="grid-template-columns:1fr 1fr 1fr;text-align:center">' +
+    '<div><div style="font-size:1.8rem;font-weight:800">' + books.length + '</div>詞書數量</div>' +
+    '<div><div style="font-size:1.8rem;font-weight:800">' + toLearn + '</div>待學習</div>' +
+    '<div><div style="font-size:1.8rem;font-weight:800">' + toConsolidate + '</div>待鞏固</div></div>' +
+    '<div class="row" style="margin-top:14px"><button class="btn" id="startLearn">✏️ 開始學習</button>' +
+    '<button class="btn teal" id="startConsolidate">🔁 開始鞏固</button></div></div>' +
+    '<div class="row" style="align-items:center"><h3 style="flex:1">書架</h3>' +
+    '<button class="btn small noflex" id="newBook">＋ 新詞書</button></div>';
+  if (!books.length) html += '<div class="card" style="text-align:center">' + LAMB_SVG + '<p>書架係空嘅，整第一本詞書啦。</p></div>';
+  html += '<div class="shelf">' + books.map(function (b) {
+    var dueCount = b.words.filter(function (w) { var m = S.mastery[masteryKey(w.text)]; return m && m.level > 0 && m.level < 3; }).length;
+    return '<div class="book" data-book="' + b.id + '"><div class="cover c' + (b.cover || 0) % 6 + '"><span class="sun"></span>' +
+      esc(b.title) + (dueCount ? ' <span class="badge">' + dueCount + '</span>' : '') + '</div>' +
+      '<div class="meta"><strong>' + esc(b.title) + '</strong><div class="muted small">' + b.words.length + ' 條' +
+      (b.demo ? ' · ' + esc(t('demo')) : '') + '</div></div></div>';
+  }).join('') + '</div>';
+  root.innerHTML = html;
+  $$('[data-book]', root).forEach(function (n) { n.onclick = function () { go('book', { id: n.dataset.book }); }; });
+  $('#newBook', root).onclick = function () {
+    var m = modal('<h2>新詞書</h2><label class="flabel">詞書名</label><input type="text" id="nbTitle" placeholder="例如：Lesson 7 詞彙">' +
+      '<label class="flabel">封面顏色</label><div class="seg" id="nbCover">' +
+      [0, 1, 2, 3, 4, 5].map(function (i) { return '<button data-c="' + i + '" class="' + (i === 0 ? 'on' : '') + '">' + (i + 1) + '</button>'; }).join('') + '</div>' +
+      '<div class="row" style="margin-top:14px"><button class="btn ghost" id="nbCancel">取消</button><button class="btn" id="nbSave">建立</button></div>');
+    $$('#nbCover button', m).forEach(function (b) {
+      b.onclick = function () { $$('#nbCover button', m).forEach(function (x) { x.classList.remove('on'); }); b.classList.add('on'); };
+    });
+    $('#nbCancel', m).onclick = closeModal;
+    $('#nbSave', m).onclick = function () {
+      var title = $('#nbTitle', m).value.trim() || '我的詞書';
+      var cover = +($('.seg button.on', m).dataset.c || 0);
+      var book = { id: C.uid('book'), profile: S.activeProfile, title: title, cover: cover, words: [] };
+      S.books.push(book); save(); closeModal(); go('book', { id: book.id });
+    };
+  };
+  function startSession(consolidate) {
+    var pool = allWords.filter(function (w) {
+      var m = S.mastery[masteryKey(w.text)];
+      return consolidate ? (m && m.level > 0 && m.level < 3) : (!m || m.level < 3);
+    });
+    if (!pool.length) { toast(consolidate ? '暫時冇待鞏固詞，做得好！' : '暫時冇待學習詞'); return; }
+    var fakeBook = { id: '_session', title: consolidate ? '鞏固' : '學習', words: C.shuffle(pool).slice(0, 10) };
+    fourStep(root, fakeBook.words, 'en', null, fakeBook);
+  }
+  $('#startLearn', root).onclick = function () { startSession(false); };
+  $('#startConsolidate', root).onclick = function () { startSession(true); };
+};
+VIEWS.book = function (root, p) {
+  var book = bookById(p.id);
+  if (!book) { root.innerHTML = '<p>搵唔到詞書。</p>'; return; }
+  var html = backBtn() + '<h2>' + esc(book.title) + '</h2><p class="muted">' + book.words.length + ' 條' +
+    (book.demo ? ' · ' + esc(t('demo')) : '') + '</p>' +
+    '<div class="row"><button class="btn" id="bookLearn">✏️ 開始學習</button>' +
+    '<button class="btn teal" id="bookPractice">練習</button>' +
+    '<button class="btn ghost" id="bookTask">變默書任務</button></div><div style="margin-top:14px">' +
+    book.words.map(function (w, i) {
+      var m = S.mastery[masteryKey(w.text)];
+      var lv = m ? ['新詞', '學習中', '待鞏固', '已掌握'][m.level] : '新詞';
+      return '<div class="list-item"><div class="grow"><strong style="font-size:1.15rem">' + esc(w.text) + '</strong> ' +
+        '<span class="badge soft">' + lv + '</span><div class="muted small">' + readingLine(w) +
+        (w.meaning ? ' · ' + esc(w.meaning) : '') + (w.example ? '<br>' + esc(w.example) : '') + '</div></div>' +
+        '<button class="icon-btn" data-bplay="' + i + '" aria-label="播放">🔊</button>' +
+        '<button class="icon-btn" data-bedit="' + i + '" aria-label="編輯">✏️</button>' +
+        '<button class="icon-btn" data-bdel="' + i + '" aria-label="刪除">🗑️</button></div>';
+    }).join('') + '</div>' +
+    '<label class="flabel">加單詞（逐行或逗號分隔，自動補音標／拼音／意思建議）</label>' +
+    '<textarea id="bookAdd" placeholder="apple, banana, cat"></textarea>' +
+    '<button class="btn block" id="bookAddBtn" style="margin-top:10px">加入詞書</button>' +
+    '<button class="btn danger block" id="bookDel" style="margin-top:14px">刪除呢本詞書</button>';
+  root.innerHTML = html;
+  bindBack(root, 'books');
+  $$('[data-bplay]', root).forEach(function (b) { b.onclick = function () { speakItem(book.words[+b.dataset.bplay], 'en'); }; });
+  $$('[data-bedit]', root).forEach(function (b) { b.onclick = function () { editItemModal(book.words[+b.dataset.bedit], function () { render(); }); }; });
+  $$('[data-bdel]', root).forEach(function (b) { b.onclick = function () { book.words.splice(+b.dataset.bdel, 1); save(); render(); }; });
+  $('#bookAddBtn', root).onclick = function () {
+    var words = C.parseWords($('#bookAdd', root).value);
+    if (!words.length) { toast('請先輸入單詞'); return; }
+    words.forEach(function (w) {
+      if (book.words.some(function (x) { return x.text.toLowerCase() === w.toLowerCase(); })) return;
+      var e = enrich(w); e.id = C.uid('w'); e.selected = true; book.words.push(e);
+    });
+    save(); render(); toast('已加入 ' + words.length + ' 個詞');
+  };
+  $('#bookLearn', root).onclick = function () {
+    if (!book.words.length) { toast('詞書係空嘅'); return; }
+    fourStep(root, C.shuffle(book.words).slice(0, 10), 'en', null, book);
+  };
+  $('#bookPractice', root).onclick = function () { go('practice', { bookId: book.id }); };
+  $('#bookTask', root).onclick = function () {
+    saveTask({ title: book.title + ' 默書', subject: 'en', date: C.addDays(C.todayStr(), 2), joinReview: true },
+      book.words.map(function (w) { return w.text; }));
+  };
+  $('#bookDel', root).onclick = function () {
+    confirmBox('刪除詞書？', '「' + book.title + '」會被刪除。', '刪除').then(function (ok) {
+      if (!ok) return;
+      S.books = S.books.filter(function (x) { return x.id !== book.id; }); save(); go('books');
+    });
+  };
+};
+
+/* ----- me / settings / backup / BYOK / teacher ----- */
+VIEWS.me = function (root) {
+  var st = S.settings;
+  var weekAgo = C.addDays(C.todayStr(), -6);
+  var weekActs = S.activity.filter(function (a) { return a.profile === S.activeProfile && a.date >= weekAgo; });
+  var learned = Object.keys(S.mastery).filter(function (k) { return k.indexOf(S.activeProfile + '|') === 0; }).length;
+  var mastered = Object.keys(S.mastery).filter(function (k) { return k.indexOf(S.activeProfile + '|') === 0 && S.mastery[k].level >= 3; }).length;
+  var causeCount = {};
+  S.wrong.filter(function (w) { return w.profile === S.activeProfile; }).forEach(function (w) { causeCount[w.cause] = (causeCount[w.cause] || 0) + 1; });
+  var html = '<h2>' + esc(t('me')) + '</h2>' +
+    '<div class="card warm"><div class="row" style="align-items:center"><div class="noflex">' + LAMB_SVG + '</div>' +
+    '<div><strong style="font-size:1.2rem">' + esc(profile().name) + '</strong>' +
+    '<div>⭐ ' + S.stars + ' 粒星' + (S.badges.length ? ' · 徽章 ' + S.badges.length + ' 個' : '') + '</div>' +
+    '<div class="muted small">學過 ' + learned + ' 個詞 · 已掌握 ' + mastered + ' 個 · 近 7 日活動 ' + weekActs.length + ' 次</div></div></div>' +
+    '<label class="flabel">小朋友檔案</label><div class="row"><select id="profileSel" style="flex:2">' +
+    S.profiles.map(function (pr) { return '<option value="' + pr.id + '" ' + (pr.id === S.activeProfile ? 'selected' : '') + '>' + esc(pr.name) + '</option>'; }).join('') +
+    '</select><button class="btn ghost small noflex" id="addProfile">＋ 加檔案</button></div></div>' +
+    '<div class="card"><h3 style="margin-top:0">一週報告（家長睇）</h3>' +
+    '<p>近 7 日：活動 ' + weekActs.length + ' 次 · 默書 ' + weekActs.filter(function (a) { return a.kind === 'dictation'; }).length +
+    ' 次 · 練習 ' + weekActs.filter(function (a) { return a.kind === 'practice'; }).length + ' 次</p>' +
+    '<p class="muted">常錯原因：' + (Object.keys(causeCount).length
+      ? Object.keys(causeCount).map(function (c) { return causeLabel(c) + ' ' + causeCount[c]; }).join('、')
+      : '暫時冇錯題紀錄') + '</p>' +
+    '<p class="muted small">建議：' + (dueReviewWords().length ? '今日有 ' + dueReviewWords().length + ' 個詞到期複習，做完先再學新詞。' : '今日冇到期複習，可以學新詞或者休息。') + '</p></div>' +
+    '<div class="card"><h3 style="margin-top:0">介面</h3>' +
+    '<label class="flabel">語言</label><div class="seg" id="langSeg">' +
+    [['zh-Hant', '繁體中文'], ['zh-Hans', '简体中文'], ['en', 'English']].map(function (l) {
+      return '<button data-l="' + l[0] + '" class="' + (st.lang === l[0] ? 'on' : '') + '">' + l[1] + '</button>';
+    }).join('') + '</div>' +
+    '<label class="flabel">模式</label><div class="seg" id="modeSeg">' +
+    '<button data-m="general" class="' + (st.mode === 'general' ? 'on' : '') + '">一般模式（大字少步驟）</button>' +
+    '<button data-m="advanced" class="' + (st.mode === 'advanced' ? 'on' : '') + '">進階模式（功能齊全）</button></div>' +
+    '<label class="flabel">字體大小</label><div class="seg" id="fontSeg">' +
+    [['std', '標準'], ['lg', '大'], ['xl', '特大']].map(function (f) {
+      return '<button data-f="' + f[0] + '" class="' + (st.font === f[0] ? 'on' : '') + '">' + f[1] + '</button>';
+    }).join('') + '</div>' +
+    '<div class="checkrow"><div class="grow"><strong>低刺激模式</strong><div class="muted small">減少動畫</div></div>' +
+    '<label class="toggle"><input type="checkbox" id="lowStim" ' + (st.lowStim ? 'checked' : '') + '><i></i></label></div></div>' +
+    '<div class="card"><h3 style="margin-top:0">語音同默書規則</h3>' +
+    '<label class="flabel">中文朗讀</label><div class="seg" id="voiceSeg">' +
+    [['yue', '粵語'], ['putonghua', '普通話'], ['both', '先普後粵雙讀']].map(function (v) {
+      return '<button data-v="' + v[0] + '" class="' + (st.voiceLang === v[0] ? 'on' : '') + '">' + v[1] + '</button>';
+    }).join('') + '</div>' +
+    '<label class="flabel">音色</label><div class="seg" id="toneSeg">' +
+    '<button data-t="1" class="' + (st.voiceTone === 1 ? 'on' : '') + '">音色 1</button>' +
+    '<button data-t="2" class="' + (st.voiceTone === 2 ? 'on' : '') + '">音色 2</button></div>' +
+    '<div class="row" style="margin-top:12px"><button class="btn ghost small" id="testYue">▶ 試聽粵語</button>' +
+    '<button class="btn ghost small" id="testPth">▶ 試聽普通話</button>' +
+    '<button class="btn ghost small" id="testEn">▶ 試聽英文</button></div>' +
+    '<div id="voiceCheck" class="muted small" style="margin-top:10px"></div>' +
+    '<label class="flabel">朗讀速度</label><div class="seg" id="speedSeg">' +
+    [0.7, 0.85, 1, 1.15].map(function (s) { return '<button data-s="' + s + '" class="' + (st.speed === s ? 'on' : '') + '">' + s + 'x</button>'; }).join('') + '</div>' +
+    '<label class="flabel">次序</label><div class="seg" id="orderSeg">' +
+    '<button data-o="seq" class="' + (st.order === 'seq' ? 'on' : '') + '">按次序</button>' +
+    '<button data-o="random" class="' + (st.order === 'random' ? 'on' : '') + '">隨機</button></div>' +
+    '<div class="grid2"><div><label class="flabel">重讀間隔（秒）</label><input type="number" id="setGap" min="1" max="10" value="' + st.repeatGap + '"></div>' +
+    '<div><label class="flabel">每字書寫時間（秒）</label><input type="number" id="setWrite" min="2" max="20" value="' + st.writeSecPerChar + '"></div>' +
+    '<div><label class="flabel">詞語朗讀次數</label><input type="number" id="setWordRep" min="1" max="5" value="' + st.wordRepeat + '"></div>' +
+    '<div><label class="flabel">句子朗讀次數</label><input type="number" id="setSentRep" min="1" max="5" value="' + st.sentRepeat + '"></div></div>' +
+    '<div class="checkrow"><div class="grow"><strong>讀標點符號</strong><div class="muted small">句子默書讀出句號、逗號</div></div>' +
+    '<label class="toggle"><input type="checkbox" id="setPunct" ' + (st.readPunct ? 'checked' : '') + '><i></i></label></div>' +
+    '<div class="checkrow"><div class="grow"><strong>書寫計時</strong><div class="muted small">關咗就唔倒數，寫完自己撳</div></div>' +
+    '<label class="toggle"><input type="checkbox" id="setTimer" ' + (st.timerOn ? 'checked' : '') + '><i></i></label></div>' +
+    '<label class="flabel">默書作答方式</label><div class="seg" id="dictModeSeg">' +
+    '<button data-d="self" class="' + (st.dictMode === 'self' ? 'on' : '') + '">手寫自評</button>' +
+    '<button data-d="type" class="' + (st.dictMode === 'type' ? 'on' : '') + '">打字核對</button></div>' +
+    '<div class="checkrow"><div class="grow"><strong>顯示拼音</strong></div>' +
+    '<label class="toggle"><input type="checkbox" id="setPinyin" ' + (st.showPinyin ? 'checked' : '') + '><i></i></label></div>' +
+    '<div class="checkrow"><div class="grow"><strong>聲調顏色</strong></div>' +
+    '<label class="toggle"><input type="checkbox" id="setToneColor" ' + (st.toneColor ? 'checked' : '') + '><i></i></label></div>' +
+    '<button class="btn block" id="saveSettings" style="margin-top:12px">儲存設定</button></div>' +
+    '<div class="card"><h3 style="margin-top:0">AI Key（BYOK，自備）</h3>' +
+    '<p class="muted small">影相 OCR 同影相改手寫要用你自己嘅 AI Key（OpenAI 相容 endpoint，最多 5 個）。' +
+    'Key 只存呢部裝置，匯出備份會剔除，費用你自己俾供應商；建議揀免費、唔綁卡嘅。冇 Key 時手動入詞同人手改卷照用。</p>' +
+    '<div id="byokList"></div><button class="btn ghost block" id="addByok">＋ 加 AI Key</button></div>' +
+    '<div class="card"><h3 style="margin-top:0">' + esc(t('backup')) + '</h3>' +
+    '<p class="muted small">資料只存呢部裝置。匯出備份檔自己保管；亦可下載後上載去你自己嘅 Google Drive／OneDrive（用你自己帳戶登入，唔經我哋伺服器，唔使俾密碼）。</p>' +
+    '<div class="row"><button class="btn small" id="exportBtn">⬇ 匯出備份</button>' +
+    '<button class="btn ghost small" id="importBtn">⬆ 匯入備份</button></div>' +
+    '<input type="file" id="importFile" accept=".json,application/json" class="sr-only">' +
+    '<div class="row" style="margin-top:10px"><a class="btn ghost small" href="https://drive.google.com" target="_blank" rel="noopener">開 Google Drive</a>' +
+    '<a class="btn ghost small" href="https://onedrive.live.com" target="_blank" rel="noopener">開 OneDrive</a></div>' +
+    '<label class="flabel">匯入分享碼（派任務）</label><textarea id="shareIn" placeholder="貼上 DWB1. 開頭嘅分享碼"></textarea>' +
+    '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="shareImport">匯入分享碼</button>' +
+    '<button class="btn ghost small" id="scanQR">📷 掃 QR 匯入</button></div>' +
+    '<label class="flabel">匯入完成回條碼</label><textarea id="receiptIn" placeholder="貼上回條碼"></textarea>' +
+    '<button class="btn ghost small" id="receiptImport" style="margin-top:10px">記錄回條成績</button>' +
+    (S.receipts.length ? '<p class="muted small">已記錄回條 ' + S.receipts.length + ' 張</p>' : '') + '</div>' +
+    (st.mode === 'advanced' ? '<div class="card"><h3 style="margin-top:0">教師區</h3>' +
+      '<button class="btn teal block" id="goTeacher">🏫 班級批量列印同成績表</button></div>' : '') +
+    '<div class="card"><h3 style="margin-top:0">' + esc(t('privacy')) + '</h3>' +
+    '<p class="muted small">公開 WebApp 版：唔使登入、冇廣告、免費 MIT 開源。詞書、任務、進度、錯題、設定只存你部裝置本機，' +
+    '唔上傳、冇雲端同步；換機或清瀏覽器資料會冇咗，要匯出備份。影相 OCR／改手寫只會喺你逐次同意後，' +
+    '將相傳去你自己設定嘅 AI 供應商；唔同意就唔傳。首次開啟需要網絡，之後基本版面離線可用（唔係 100% 離線：AI 功能要網絡）。</p>' +
+    '<p class="muted small">版本 v' + VERSION + ' · 筆順資料收錄 190 個常用字（Make Me a Hanzi，Arphic 授權）· QR 函式庫 MIT／Apache-2.0</p>' +
+    '<div class="row"><button class="btn ghost small" id="delDemo">刪除示範資料</button>' +
+    '<button class="btn danger small" id="clearAll">清除全部資料</button></div></div>';
+  root.innerHTML = html;
+  function segBind(id, attr, fn) {
+    $$('#' + id + ' button', root).forEach(function (b) {
+      b.onclick = function () {
+        $$('#' + id + ' button', root).forEach(function (x) { x.classList.remove('on'); });
+        b.classList.add('on'); fn(b.dataset[attr]);
+      };
+    });
+  }
+  segBind('langSeg', 'l', function (v) { st.lang = v; save(); render(); });
+  segBind('modeSeg', 'm', function (v) { st.mode = v; save(); render(); });
+  segBind('fontSeg', 'f', function (v) { st.font = v; save(); applyPrefs(); });
+  segBind('voiceSeg', 'v', function (v) { st.voiceLang = v; save(); });
+  segBind('toneSeg', 't', function (v) { st.voiceTone = +v; save(); });
+  segBind('speedSeg', 's', function (v) { st.speed = +v; save(); });
+  segBind('orderSeg', 'o', function (v) { st.order = v; save(); });
+  segBind('dictModeSeg', 'd', function (v) { st.dictMode = v; save(); });
+  $('#lowStim', root).onchange = function () { st.lowStim = this.checked; save(); applyPrefs(); };
+  function showVoiceCheck() {
+    $('#voiceCheck', root).innerHTML = '聲音檢查：' + voiceReport().map(function (r) {
+      return r.label + ' ' + (r.voice ? '✅ ' + esc(r.voice) : '⚠️ 未偵測到專用聲，會用裝置預設聲，請檢查靜音同音量');
+    }).join('<br>');
+  }
+  showVoiceCheck();
+  if (window.speechSynthesis) speechSynthesis.onvoiceschanged = function () { refreshVoices(); showVoiceCheck(); };
+  $('#testYue', root).onclick = function () { speak('今天天氣很好，我們去公園。', 'yue'); };
+  $('#testPth', root).onclick = function () { speak('今天天氣很好，我們去公園。', 'putonghua'); };
+  $('#testEn', root).onclick = function () { speak('The cat sat on the mat.', 'en'); };
+  $('#saveSettings', root).onclick = function () {
+    st.repeatGap = Math.max(1, +$('#setGap', root).value || 3);
+    st.writeSecPerChar = Math.max(2, +$('#setWrite', root).value || 6);
+    st.wordRepeat = Math.max(1, +$('#setWordRep', root).value || 2);
+    st.sentRepeat = Math.max(1, +$('#setSentRep', root).value || 3);
+    st.readPunct = $('#setPunct', root).checked;
+    st.timerOn = $('#setTimer', root).checked;
+    st.showPinyin = $('#setPinyin', root).checked;
+    st.toneColor = $('#setToneColor', root).checked;
+    save(); toast('設定已儲存');
+  };
+  $('#profileSel', root).onchange = function () { S.activeProfile = this.value; save(); render(); };
+  $('#addProfile', root).onclick = function () {
+    var m = modal('<h2>加小朋友檔案</h2><label class="flabel">暱稱（唔使真名）</label><input type="text" id="npName">' +
+      '<div class="row" style="margin-top:14px"><button class="btn ghost" id="npCancel">取消</button><button class="btn" id="npSave">加入</button></div>');
+    $('#npCancel', m).onclick = closeModal;
+    $('#npSave', m).onclick = function () {
+      var name = $('#npName', m).value.trim() || '小朋友 ' + (S.profiles.length + 1);
+      var pr = { id: C.uid('p'), name: name };
+      S.profiles.push(pr); S.activeProfile = pr.id; save(); closeModal(); render();
+    };
+  };
+  renderByok(root);
+  $('#addByok', root).onclick = function () {
+    if ((st.byok || []).length >= 5) { toast('最多 5 個 AI Key'); return; }
+    st.byok.push({ name: '', endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini', key: '' });
+    save(); renderByok(root);
+  };
+  $('#exportBtn', root).onclick = function () {
+    var data = C.stripSecrets(S);
+    downloadFile('dictation-wordbook-backup-' + C.todayStr() + '.json', JSON.stringify(data, null, 2), 'application/json');
+    toast('備份已下載（唔包 AI Key）');
+  };
+  $('#importBtn', root).onclick = function () { $('#importFile', root).click(); };
+  $('#importFile', root).onchange = function (e) {
+    var f = e.target.files[0]; if (!f) return;
+    f.text().then(function (txt) {
+      var data;
+      try { data = JSON.parse(txt); } catch (err) { toast('備份檔格式唔啱'); return; }
+      if (!data.tasks || !data.books) { toast('備份檔格式唔啱'); return; }
+      confirmBox('還原備份？', '會覆蓋而家呢部裝置嘅資料（AI Key 會保留）。', '還原').then(function (ok) {
+        if (!ok) return;
+        var keepByok = S.settings.byok;
+        S = data;
+        S.settings = Object.assign(defaultSettings(), S.settings || {});
+        S.settings.byok = keepByok;
+        save(); toast('已還原備份'); go('home');
+      });
+    });
+  };
+  function importShareCode(code) {
+    var payload;
+    try { payload = C.decodeShare(code); } catch (e) { toast('分享碼唔啱'); return; }
+    if (payload.type === 'receipt') { recordReceipt(payload); return; }
+    if (payload.type !== 'task' || !payload.words) { toast('分享碼內容唔啱'); return; }
+    var m = modal('<h2>匯入任務預覽</h2><p><strong>' + esc(payload.title) + '</strong> · ' +
+      esc(subjectLabel(payload.subject)) + ' · ' + payload.words.length + ' 詞彙</p>' +
+      '<p class="muted">' + esc(payload.words.slice(0, 20).join('、')) + (payload.words.length > 20 ? '…' : '') + '</p>' +
+      '<label class="flabel">任務名稱</label><input type="text" id="impTitle" value="' + esc(payload.title) + '">' +
+      '<label class="flabel">默書日期</label><input type="date" id="impDate" value="' + esc(payload.date || C.todayStr()) + '">' +
+      '<div class="row" style="margin-top:14px"><button class="btn ghost" id="impCancel">取消</button>' +
+      '<button class="btn" id="impSave">建立任務</button></div>');
+    $('#impCancel', m).onclick = closeModal;
+    $('#impSave', m).onclick = function () {
+      closeModal();
+      saveTask({ title: $('#impTitle', m).value.trim() || payload.title, subject: payload.subject || 'zh',
+        date: $('#impDate', m).value || C.todayStr(), joinReview: true }, payload.words);
+    };
+  }
+  function recordReceipt(payload) {
+    S.receipts.push(Object.assign({ importedAt: C.todayStr() }, payload));
+    save(); toast('已記錄回條：' + payload.title + ' 得分 ' + payload.score); render();
+  }
+  $('#shareImport', root).onclick = function () { importShareCode($('#shareIn', root).value); };
+  $('#receiptImport', root).onclick = function () {
+    var payload;
+    try { payload = C.decodeShare($('#receiptIn', root).value); } catch (e) { toast('回條碼唔啱'); return; }
+    if (payload.type !== 'receipt') { toast('呢個唔係回條碼'); return; }
+    recordReceipt(payload);
+  };
+  $('#scanQR', root).onclick = function () { scanQRModal(importShareCode); };
+  var gt = $('#goTeacher', root); if (gt) gt.onclick = function () { go('teacher'); };
+  $('#delDemo', root).onclick = function () {
+    confirmBox('刪除示範資料？', '示範任務同詞書會被刪除，你自己嘅資料唔受影響。', '刪除').then(function (ok) {
+      if (!ok) return;
+      S.tasks = S.tasks.filter(function (x) { return !x.demo; });
+      S.books = S.books.filter(function (x) { return !x.demo; });
+      S.demo = false; save(); toast('示範資料已刪除'); go('home');
+    });
+  };
+  $('#clearAll', root).onclick = function () {
+    confirmBox('清除全部資料？', '呢部裝置嘅詞書、任務、進度、錯題、設定（包 AI Key）會全部刪除，唔可以還原。建議先匯出備份。', '全部清除').then(function (ok) {
+      if (!ok) return;
+      localStorage.removeItem(LS_KEY);
+      S = seedDemo(); S.tasks = []; S.books = []; S.demo = false; save(); go('home');
+    });
+  };
+};
+function renderByok(root) {
+  var list = $('#byokList', root); if (!list) return;
+  var byok = S.settings.byok || [];
+  if (!byok.length) { list.innerHTML = '<p class="muted small">未設定 AI Key。影相 OCR 會用手動校對。</p>'; return; }
+  list.innerHTML = byok.map(function (k, i) {
+    return '<div class="card" style="margin:8px 0"><strong>Key ' + (i + 1) + '</strong>' +
+      '<label class="flabel">名稱</label><input type="text" data-bk-name="' + i + '" value="' + esc(k.name || '') + '" placeholder="例如：我的 AI">' +
+      '<label class="flabel">Endpoint（OpenAI 相容）</label><input type="text" data-bk-endpoint="' + i + '" value="' + esc(k.endpoint || '') + '">' +
+      '<label class="flabel">模型</label><input type="text" data-bk-model="' + i + '" value="' + esc(k.model || '') + '">' +
+      '<label class="flabel">API Key（只存呢部裝置）</label><input type="password" data-bk-key="' + i + '" value="' + esc(k.key || '') + '" autocomplete="off">' +
+      '<div class="row" style="margin-top:10px"><button class="btn ghost small" data-bk-save="' + i + '">儲存</button>' +
+      '<button class="btn danger small" data-bk-del="' + i + '">刪除</button></div></div>';
+  }).join('');
+  $$('[data-bk-save]', list).forEach(function (b) {
+    b.onclick = function () {
+      var i = +b.dataset.bkSave;
+      byok[i] = { name: $('[data-bk-name="' + i + '"]', list).value.trim(),
+        endpoint: $('[data-bk-endpoint="' + i + '"]', list).value.trim(),
+        model: $('[data-bk-model="' + i + '"]', list).value.trim(),
+        key: $('[data-bk-key="' + i + '"]', list).value.trim() };
+      save(); toast('AI Key 已儲存喺呢部裝置');
+    };
+  });
+  $$('[data-bk-del]', list).forEach(function (b) {
+    b.onclick = function () { byok.splice(+b.dataset.bkDel, 1); save(); renderByok(root); };
+  });
+}
+function scanQRModal(onCode) {
+  var m = modal('<h2>掃 QR 匯入</h2><p class="muted small">俾相機權限後，對準派任務 QR。掃唔到可以貼分享碼。</p>' +
+    '<video id="qrVideo" playsinline style="width:100%;border-radius:14px;background:#2b1a0e"></video>' +
+    '<p id="qrScanStatus" class="muted">啟動相機中…</p><button class="btn ghost block" id="qrScanClose">關閉</button>');
+  var stream = null, raf = null;
+  function stop() {
+    if (raf) cancelAnimationFrame(raf);
+    if (stream) stream.getTracks().forEach(function (tr) { tr.stop(); });
+  }
+  $('#qrScanClose', m).onclick = function () { stop(); closeModal(); };
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof jsQR === 'undefined') {
+    $('#qrScanStatus', m).textContent = '呢部裝置／瀏覽器唔支援相機掃碼，請貼分享碼匯入。';
+    return;
+  }
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function (s) {
+    stream = s;
+    var video = $('#qrVideo', m);
+    video.srcObject = s; video.play();
+    var canvas = document.createElement('canvas');
+    function tick() {
+      if (video.readyState === video.HAVE_ENOUGH_DATA) {
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0);
+        var img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        var code = jsQR(img.data, img.width, img.height);
+        if (code && code.data) { stop(); closeModal(); onCode(code.data); return; }
+      }
+      raf = requestAnimationFrame(tick);
+    }
+    tick();
+  }).catch(function () {
+    $('#qrScanStatus', m).textContent = '開唔到相機（可能未俾權限），請貼分享碼匯入。';
+  });
+}
+
+/* ----- teacher ----- */
+VIEWS.teacher = function (root) {
+  var tasks = myTasks();
+  var html = backBtn() + '<h2>教師區</h2>' +
+    '<p class="muted small">班級資料只存呢部裝置，同個人進度分開。學生只用暱稱／學號，唔使真名。</p>' +
+    '<div class="card"><h3 style="margin-top:0">班級名單</h3>' +
+    '<textarea id="stuList" placeholder="逐行一個暱稱／學號，例如：01&#10;02&#10;03">' +
+    esc(S.teacher.students.join('\n')) + '</textarea>' +
+    '<button class="btn ghost block" id="stuSave" style="margin-top:10px">儲存名單</button></div>' +
+    '<div class="card"><h3 style="margin-top:0">批量列印默書紙</h3>' +
+    '<label class="flabel">揀任務</label><select id="teachTask">' +
+    tasks.map(function (x) { return '<option value="' + x.id + '">' + esc(x.title) + '</option>'; }).join('') + '</select>' +
+    '<p class="muted small">每位學生隨機次序版本連版本碼，答案紙分開列印。</p>' +
+    '<div class="row"><button class="btn small" id="teachPrint">🖨️ 列印全部版本</button>' +
+    '<button class="btn ghost small" id="teachKey">🖨️ 列印答案紙</button></div></div>' +
+    '<div class="card"><h3 style="margin-top:0">成績表</h3><div id="scoreTable"></div>' +
+    '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="csvBtn">⬇ 匯出 CSV</button>' +
+    '<button class="btn danger small" id="teachClear">清除班級資料</button></div></div>';
+  root.innerHTML = html;
+  bindBack(root, 'me');
+  function renderScores() {
+    var box = $('#scoreTable', root);
+    if (!S.teacher.students.length) { box.innerHTML = '<p class="muted">先儲存班級名單。</p>'; return; }
+    var taskId = $('#teachTask', root) ? $('#teachTask', root).value : '';
+    var rows = S.teacher.students.map(function (stu) {
+      var rec = S.teacher.scores.filter(function (s) { return s.student === stu && s.taskId === taskId; })[0];
+      return '<tr><td>' + esc(stu) + '</td><td><input type="number" min="0" max="100" data-score="' + esc(stu) +
+        '" value="' + (rec ? rec.score : '') + '" style="min-height:44px"></td></tr>';
+    }).join('');
+    var vals = S.teacher.scores.filter(function (s) { return s.taskId === taskId; }).map(function (s) { return s.score; });
+    var avg = vals.length ? Math.round(vals.reduce(function (a, b) { return a + b; }, 0) / vals.length) : null;
+    box.innerHTML = '<table class="scores"><tr><th>學生</th><th>分數</th></tr>' + rows + '</table>' +
+      (avg != null ? '<p class="muted">全班平均：' + avg + '（' + vals.length + ' 人有分數）</p>' : '') +
+      '<button class="btn teal block" id="scoreSave" style="margin-top:10px">儲存分數</button>';
+    $('#scoreSave', box).onclick = function () {
+      $$('[data-score]', box).forEach(function (inp) {
+        if (inp.value === '') return;
+        var stu = inp.dataset.score;
+        var rec = S.teacher.scores.filter(function (s) { return s.student === stu && s.taskId === taskId; })[0];
+        if (rec) rec.score = +inp.value;
+        else S.teacher.scores.push({ student: stu, taskId: taskId, score: +inp.value });
+      });
+      save(); toast('分數已儲存'); renderScores();
+    };
+  }
+  renderScores();
+  $('#stuSave', root).onclick = function () {
+    S.teacher.students = $('#stuList', root).value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+    save(); toast('名單已儲存'); renderScores();
+  };
+  var tt = $('#teachTask', root); if (tt) tt.onchange = renderScores;
+  $('#teachPrint', root).onclick = function () {
+    var task = taskById($('#teachTask', root).value);
+    if (!task || !S.teacher.students.length) { toast('先揀任務同儲存名單'); return; }
+    var w = window.open('', '_blank');
+    if (!w) { toast('瀏覽器封鎖咗列印視窗'); return; }
+    var pages = S.teacher.students.map(function (stu, si) {
+      var order = C.shuffle(task.items, 1000 + si * 131);
+      return '<div style="page-break-after:always"><h1>' + esc(task.title) + '</h1>' +
+        '<p>學生：' + esc(stu) + '　版本碼：V' + String(si + 1).padStart(2, '0') + '　日期：' + esc(task.date) + '</p><ol>' +
+        order.map(function (i) { return '<li style="font-size:20px;margin:22px 0">________________________</li>'; }).join('') + '</ol></div>';
+    }).join('');
+    w.document.write('<html><head><title>批量默書紙</title></head><body style="font-family:sans-serif;padding:24px">' + pages +
+      '<script>window.print()<\/script></body></html>');
+    w.document.close();
+  };
+  $('#teachKey', root).onclick = function () {
+    var task = taskById($('#teachTask', root).value);
+    if (!task) { toast('先揀任務'); return; }
+    printTaskList(task);
+  };
+  $('#csvBtn', root).onclick = function () {
+    var rows = [['學生', '任務', '分數']].concat(S.teacher.scores.map(function (s) {
+      var task = taskById(s.taskId);
+      return [s.student, task ? task.title : s.taskId, s.score];
+    }));
+    downloadFile('class-scores.csv', '\ufeff' + C.toCSV(rows), 'text/csv;charset=utf-8');
+  };
+  $('#teachClear', root).onclick = function () {
+    confirmBox('清除班級資料？', '名單同成績會被刪除。', '清除').then(function (ok) {
+      if (!ok) return;
+      S.teacher = { students: [], scores: [] }; save(); render();
+    });
+  };
+};
+
+/* ----- init ----- */
+window.addEventListener('beforeinstallprompt', function (e) {
+  e.preventDefault(); window._deferredInstall = e;
+});
+if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      reg.onupdatefound = function () {
+        var sw = reg.installing;
+        if (!sw) return;
+        sw.onstatechange = function () {
+          if (sw.state === 'installed' && navigator.serviceWorker.controller) {
+            toast('有新版本，重新整理頁面就會更新 🌻');
+          }
+        };
+      };
+    }).catch(function () {});
+  });
+}
+save();
+render();
+})();
