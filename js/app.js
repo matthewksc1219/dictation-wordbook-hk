@@ -315,7 +315,8 @@ VIEWS.home = function (root) {
   /* Elder mode: only three big things on the first screen. */
   if (S.settings.elder) {
     root.innerHTML = '<h2 style="font-size:1.5rem">' + esc(greeting()) + '，幫孫預備默書</h2>' +
-      '<p class="muted">唔使登入、唔使入 Key，揀範本就開始得。撳錯唔會冇晒資料。</p>' +
+      '<p class="muted">唔使登入、唔使入 Key，揀範本就開始得。撳錯唔會冇晒資料，慢慢嚟，唔使驚。</p>' +
+      '<p class="muted">唔識拼音、英文都唔怕：用現成範本詞表，或者影相入詞，App 會代讀；對答案照大字字形對就得。</p>' +
       '<div class="elder-big">' +
       '<div class="entry main" data-elder="templates"><span class="ic">📚</span>1. 揀默書範本<div class="muted small">中文／英文／普通話，唔使自己入詞</div></div>' +
       '<div class="entry" data-elder="photo"><span class="ic">📷</span>2. 影相入詞<div class="muted small">影學校詞表（要 Key，可叫仔女幫手入一次）</div></div>' +
@@ -341,7 +342,7 @@ VIEWS.home = function (root) {
     html += '<div class="card warm guide-card"><strong>👋 第一次用？三步開始默書</strong>' +
       '<p class="small" style="margin:.4em 0">1. 揀預設範本（唔使入 Key）或影相入詞 → 2. 預覽詞表 → 3. 開始默書。唔使先入設定。</p>' +
       '<div class="row"><button class="btn small" id="guideGo">揀範本開始</button>' +
-      '<button class="btn ghost small" id="guideElder">👵 長者幫孫模式</button>' +
+      '<button class="btn ghost" id="guideElder" style="font-size:1.05rem">👵 幫孫預備默書撳呢度</button>' +
       '<button class="btn ghost small" id="guideSkip">略過</button></div></div>';
   }
   /* 1) Today's dictation first and most prominent. */
@@ -496,7 +497,7 @@ function elderHelp() {
   var m = modal('<h2>🆘 唔識點算？慢慢嚟</h2>' +
     '<p><strong>幫孫預備默書，只要三步：</strong></p>' +
     '<p>1. 撳「揀默書範本」，揀孫嘅年級<br>2. 撳一課，睇下啲詞<br>3. 撳「立即開始默書」，App 會讀出嚟，孫寫完你撳啱定錯就得</p>' +
-    '<p>唔識英文、普通話都唔怕，App 會代讀；答案有大字，照字形對就得。</p>' +
+    '<p>唔識英文、普通話、拼音都唔怕：用現成範本詞表，或者影相入詞，App 會代讀；答案逐字大字顯示，照字形對就得。</p>' +
     '<p class="muted">撳錯唔會冇晒資料，隨時撳「返回」返上一步。影相認字要入一次 Key，可叫仔女幫手入，之後唔使再掂設定。</p>' +
     '<div class="row"><button class="btn ghost" id="ehSpeak">🔊 讀俾我聽</button>' +
     '<button class="btn" id="ehOk">知道喇</button></div>');
@@ -1879,13 +1880,19 @@ VIEWS.score = function (root, p) {
   var results = p.results || [];
   var right = results.filter(function (r) { return r.ok; }).length;
   var wrong = results.length - right;
-  var html = '<h2 style="text-align:center">默書得分</h2><div class="card warm" style="text-align:center">' + LAMB_SVG +
-    '<p>今次默書對了</p><div style="font-size:3.4rem;font-weight:800;color:var(--brown)">' + right +
+  var elder = S.settings.elder;
+  var rightWords = results.filter(function (r) { return r.ok; }).map(function (r) { return r.text; });
+  var praise = rightWords.length
+    ? '讀俾孫聽：「你今次啱咗 ' + right + ' 個，' + rightWords.slice(0, 3).join('、') + ' 都寫啱咗，好叻呀，繼續加油！」'
+    : '讀俾孫聽：「今次我哋一齊練過，唔緊要，慢慢嚟，下次會更好。」';
+  var html = '<h2 style="text-align:center">' + (elder ? '默書完成' : '默書得分') + '</h2><div class="card warm" style="text-align:center">' + LAMB_SVG +
+    '<p>' + (elder ? '今次默書啱咗' : '今次默書對了') + '</p><div style="font-size:3.4rem;font-weight:800;color:var(--brown)">' + right +
     '<span class="muted" style="font-size:1.4rem">/' + results.length + '</span></div>' +
     '<div class="grid4" style="grid-template-columns:1fr 1fr 1fr">' +
     '<div class="card" style="margin:0"><strong style="color:var(--green);font-size:1.5rem">' + right + '</strong><br>對了</div>' +
     '<div class="card" style="margin:0"><strong style="color:var(--red);font-size:1.5rem">' + wrong + '</strong><br>錯了</div>' +
-    '<div class="card" style="margin:0"><strong style="color:var(--amber);font-size:1.5rem">' + p.score + '</strong><br>得分</div></div>' +
+    (elder ? '' : '<div class="card" style="margin:0"><strong style="color:var(--amber);font-size:1.5rem">' + p.score + '</strong><br>得分</div>') + '</div>' +
+    (elder ? '<p style="font-size:1.15rem"><strong>' + esc(praise) + '</strong></p>' : '') +
     '<div class="progress" style="margin-top:12px"><i style="width:' + p.score + '%"></i></div>' +
     '<p class="muted">' + (wrong === 0 ? '全部寫啱，太叻喇！🌟' : '錯咗嘅已經入錯題本，按複習日子慢慢練返，唔扣星。') + '</p></div>' +
     '<h3>今次題目</h3>' + results.map(function (r, i) {
