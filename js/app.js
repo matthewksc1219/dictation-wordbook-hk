@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA, TPL = window.DWB_TEMPLATES || { ALL: [] };
-var VERSION = '1.0.5';
+var VERSION = '1.0.6';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -43,6 +43,26 @@ function t(k) { var lang = S.settings.lang || 'zh-Hant'; return (I18N[lang] && I
 var EN_MAP = {}, ZH_MAP = {};
 DATA.EN.forEach(function (w) { EN_MAP[w[0].toLowerCase()] = { word: w[0], phonetic: w[1], meaning: w[2], example: w[3], exampleZh: w[4] }; });
 DATA.ZH.forEach(function (w) { ZH_MAP[w[0]] = { word: w[0], pinyin: w[1], jyutping: w[2], meaning: w[3] }; });
+/* Template words join the built-in dictionary so autocomplete/enrich share
+   one vocabulary (676 template items) instead of two separate lists. */
+TPL.ALL.forEach(function (pack) {
+  pack.words.forEach(function (w) {
+    if (w.kind === 'en') {
+      var k = w.text.toLowerCase();
+      if (!EN_MAP[k]) EN_MAP[k] = { word: w.text, phonetic: w.phonetic || '', meaning: w.meaning || '', example: w.example || '', exampleZh: w.exampleZh || '' };
+    } else if (!ZH_MAP[w.text]) {
+      ZH_MAP[w.text] = { word: w.text, pinyin: w.pinyin || '', jyutping: w.jyutping || '', meaning: w.meaning || '' };
+    }
+  });
+});
+function suggestWords(q, limit) {
+  q = String(q || '').trim().toLowerCase();
+  if (!q) return [];
+  var out = [];
+  Object.keys(EN_MAP).forEach(function (k) { if (k.indexOf(q) === 0) out.push(EN_MAP[k].word); });
+  Object.keys(ZH_MAP).forEach(function (k) { if (k.indexOf(q) === 0) out.push(k); });
+  return out.slice(0, limit || 8);
+}
 function enrich(text) {
   text = String(text || '').trim();
   if (C.isEnglish(text)) {
@@ -52,7 +72,7 @@ function enrich(text) {
   }
   var z = ZH_MAP[text];
   return { text: text, kind: 'zh', phonetic: '', meaning: z ? z.meaning : '', example: '', exampleZh: '',
-    pinyin: z ? z.pinyin : '', jyutping: z ? z.jyutping : '' };
+    pinyin: z ? z.pinyin : '', jyutping: z ? z.jyutping : '', readingUnknown: !z };
 }
 
 /* ---------- state ---------- */
@@ -61,7 +81,7 @@ function defaultSettings() {
     voiceLang: 'yue', voiceTone: 1, speed: 1, repeatGap: 3, wordRepeat: 2, sentRepeat: 3,
     writeSecPerChar: 6, readPunct: false, order: 'seq', showPinyin: true, toneColor: true,
     dictMode: 'self', timerOn: true, byok: [], lastBackupAt: null, backupSnoozeUntil: null,
-    elder: false, voiceGuide: false, guideSeen: false, tplSubject: 'zh', tplGrade: 'all', tplTheme: 'all' };
+    elder: false, voiceGuide: false, guideSeen: false, tplSubject: 'zh', tplGrade: 'all', tplTheme: 'all', tplFormat: 'all', tplDone: [] };
 }
 function seedDemo() {
   var today = C.todayStr();
@@ -113,9 +133,9 @@ function addStars(n, why) {
   if (why) toast('+' + n + ' 粒星 · ' + why);
 }
 function masteryKey(text) { return S.activeProfile + '|' + String(text).toLowerCase(); }
-function recordMastery(text, correct) {
+function recordMastery(text, correct, cause) {
   var k = masteryKey(text);
-  S.mastery[k] = C.masteryAfter(S.mastery[k], correct);
+  S.mastery[k] = C.masteryAfterCause(S.mastery[k], correct, cause);
   S.mastery[k].nextReview = C.nextReviewDate(C.todayStr(), S.mastery[k].streak);
   S.mastery[k].last = C.todayStr();
   return S.mastery[k];
@@ -249,7 +269,7 @@ function renderNav() {
   var due = dueReviewWords().length;
   var tabs = [['home', '📖', t('home')], ['books', '📚', t('books')], ['me', '🌻', t('me')]];
   $('#bottomNav').innerHTML = tabs.map(function (tb) {
-    var on = (view.name === tb[0]) || (tb[0] === 'home' && ['task','create','recognize','dictate','score','wrong','practice','plan','reading','pair','packs','templates'].indexOf(view.name) >= 0) ||
+    var on = (view.name === tb[0]) || (tb[0] === 'home' && ['task','create','recognize','dictate','score','wrong','practice','plan','reading','pair','packs','templates','mastery','report'].indexOf(view.name) >= 0) ||
       (tb[0] === 'books' && ['book','learn'].indexOf(view.name) >= 0);
     return '<button class="' + (on ? 'on' : '') + '" data-nav="' + tb[0] + '"><span class="ic">' + tb[1] + '</span>' + esc(tb[2]) +
       (tb[0] === 'home' && due ? '<span class="dot">' + due + '</span>' : '') + '</button>';
@@ -388,12 +408,15 @@ VIEWS.home = function (root) {
       '<div class="entry" data-tool="reading"><span class="ic">📖</span>閱讀查詞</div>' +
       '<div class="entry" data-tool="pair"><span class="ic">👨‍👩‍👧</span>親子雙人</div>' +
       '<div class="entry" data-tool="teacher"><span class="ic">🏫</span>教師區</div>' +
-      '<div class="entry" data-tool="plan"><span class="ic">🗓️</span>溫習計劃</div></div></details>';
+      '<div class="entry" data-tool="plan"><span class="ic">🗓️</span>溫習計劃</div>' +
+      '<div class="entry" data-tool="mastery"><span class="ic">🌱</span>學習進度</div>' +
+      '<div class="entry" data-tool="report"><span class="ic">🖨️</span>一週報告</div></div></details>';
   } else {
     html += '<div class="row" style="margin-top:6px">' +
       '<button class="btn ghost small" data-tool="reading">📖 閱讀查詞</button>' +
       '<button class="btn ghost small" data-tool="pair">👨‍👩‍👧 親子雙人</button>' +
-      '<button class="btn ghost small" data-tool="plan">🗓️ 溫習計劃</button></div>';
+      '<button class="btn ghost small" data-tool="plan">🗓️ 溫習計劃</button>' +
+      '<button class="btn ghost small" data-tool="mastery">🌱 學習進度</button></div>';
   }
   var bk = C.backupStatus(S.settings.lastBackupAt, S.settings.backupSnoozeUntil, today);
   var hasOwnData = S.tasks.some(function (x) { return !x.demo; }) || S.books.some(function (x) { return !x.demo; }) || S.activity.length >= 3;
@@ -559,13 +582,36 @@ function renderTextCreate(body, p) {
   body.innerHTML = '<div class="card">' + taskFormHTML(p) +
     '<label class="flabel">詞彙／句子（逐行一個，或用逗號、頓號分隔；編號會自動清走）</label>' +
     '<textarea id="fWords" placeholder="學習&#10;友誼&#10;努力&#10;或者：brave, generous, honest"></textarea>' +
-    '<div class="muted small" id="wordCount"></div>' +
+    '<div class="muted small" id="wordCount"></div><div id="suggestBox"></div>' +
     '<button class="btn block" id="fSave" style="margin-top:14px">建立任務</button>' +
     '<button class="btn ghost block" id="fImport" style="margin-top:10px">匯入 CSV／TXT 檔</button>' +
     '<input type="file" id="fFile" accept=".csv,.txt,text/plain,text/csv" class="sr-only"></div>';
   bindSubjectSeg(body);
   var ta = $('#fWords', body);
-  ta.oninput = function () { $('#wordCount', body).textContent = '已識別 ' + C.parseWords(ta.value).length + ' 個詞彙／句子（重複會自動去走）'; };
+  ta.oninput = function () {
+    var words = C.parseWords(ta.value);
+    var unknown = words.filter(function (w) { return enrich(w).readingUnknown; });
+    $('#wordCount', body).textContent = '已識別 ' + words.length + ' 個詞彙／句子（重複會自動去走）' +
+      (unknown.length ? ' · 未知讀音待確認：' + unknown.slice(0, 5).join('、') + '（唔會亂估，可喺任務入面補）' : '');
+    var last = ta.value.split(/[\n,，、;；]/).pop().trim();
+    var sug = last && words.indexOf(last) < 0 ? suggestWords(last, 8) : suggestWords(last, 8)
+      .filter(function (s) { return s.toLowerCase() !== last.toLowerCase(); });
+    $('#suggestBox', body).innerHTML = sug.length
+      ? '<p class="muted small" style="margin:.4em 0">詞庫建議（撳一下加入，連讀音意思）：</p><div class="pills">' +
+        sug.map(function (s) {
+          var e = enrich(s);
+          return '<button class="pill" data-sug="' + esc(s) + '">' + esc(s) +
+            (e.meaning ? ' · ' + esc(e.meaning) : '') + '</button>';
+        }).join('') + '</div>' : '';
+    $$('[data-sug]', body).forEach(function (b) {
+      b.onclick = function () {
+        var parts = ta.value.split(/([\n,，、;；])/);
+        parts[parts.length - 1] = b.dataset.sug;
+        ta.value = parts.join('') + '\n';
+        ta.oninput(); ta.focus();
+      };
+    });
+  };
   $('#fSave', body).onclick = function () {
     var words = C.parseWords(ta.value);
     if (!words.length) { toast('請先輸入最少一個詞彙'); return; }
@@ -1420,6 +1466,8 @@ VIEWS.practice = function (root, p) {
     '<div class="grid2">' +
     '<div class="entry" data-pm="four"><span class="ic">🪜</span>四步學習</div>' +
     '<div class="entry" data-pm="listen"><span class="ic">👂</span>聽音選詞</div>' +
+    '<div class="entry" data-pm="listencomp"><span class="ic">🎧</span>聆聽理解</div>' +
+    '<div class="entry" data-pm="sentence"><span class="ic">📝</span>句子默書</div>' +
     '<div class="entry" data-pm="pinyin"><span class="ic">🗣️</span>普通話拼音</div>' +
     '<div class="entry" data-pm="cover"><span class="ic">🙈</span>遮字默寫</div>' +
     '<div class="entry" data-pm="recognize"><span class="ic">🔤</span>認字筆順</div>' +
@@ -1438,6 +1486,8 @@ VIEWS.practice = function (root, p) {
       if (mode === 'recognize') go('recognize', task ? { taskId: task.id } : { bookId: book.id });
       else if (mode === 'four') fourStep(root, pool, subject, task, book);
       else if (mode === 'listen') listenQuiz(root, pool, subject, task, book);
+      else if (mode === 'listencomp') listenComp(root, pool, subject, task, book);
+      else if (mode === 'sentence') sentenceDictate(root, pool, subject, task, book);
       else if (mode === 'pinyin') pinyinQuiz(root, pool, task, book);
       else if (mode === 'cover') coverWrite(root, pool, subject, task, book);
       else if (mode === 'shadow') shadowRead(root, pool, subject, task, book);
@@ -1588,6 +1638,97 @@ function listenQuiz(root, pool, subject, task, book) {
   }
   draw();
 }
+
+/* Listening comprehension: hear word/sentence, choose meaning. Language
+   separated (yue/putonghua/en); missing voice is stated, never faked. */
+function listenComp(root, pool, subject, task, book) {
+  var lang = subject === 'en' ? 'en' : (S.settings.voiceLang === 'putonghua' ? 'putonghua' : 'yue');
+  var idx = 0, correct = 0;
+  function draw() {
+    if (idx >= pool.length) { practiceDone(root, task, book, correct, pool.length, '聆聽理解'); return; }
+    var item = pool[idx];
+    var hearSentence = idx % 2 === 1 && item.example;
+    var field = item.meaning ? 'meaning' : 'text';
+    var opts = distractors(item, pool, field, 3);
+    var noVoice = missingVoiceLangs([lang]).length > 0;
+    root.innerHTML = '<h2>🎧 聆聽理解 ' + (idx + 1) + '/' + pool.length + '</h2>' +
+      '<p class="muted" style="text-align:center">聆聽語言：' + voiceLangLabel(lang) +
+      (hearSentence ? ' · 聽句子揀意思' : ' · 聽詞語揀意思') + '</p>' +
+      (noVoice ? '<div class="card warm"><strong>⚠️ 呢部裝置未偵測到' + voiceLangLabel(lang) + '聲</strong>' +
+        '<p class="small">唔會用其他語言把聲扮。可以去「我的 → 語音檢查」睇安裝步驟，或者家長讀題。</p></div>' : '') +
+      '<div style="text-align:center;margin:16px 0"><button class="btn teal" id="lcPlay" style="min-height:76px;font-size:1.2rem">🔊 聽一聽</button></div>' +
+      '<div id="fsOpts">' + opts.map(function (o, i) {
+        return '<button class="opt" data-o="' + esc(o) + '">' + 'ABCD'[i] + '　' + esc(o) + '</button>';
+      }).join('') + '</div><p id="fsFb"></p>';
+    $('#lcPlay', root).onclick = function () {
+      if (hearSentence) speak(item.example, item.kind === 'en' ? 'en' : lang);
+      else speak(item.text, item.kind === 'en' ? 'en' : lang);
+    };
+    bindOptions(root, item[field], function (ok) {
+      if (ok) correct++;
+      recordMastery(item.text, ok, ok ? '' : 'listening'); save();
+      idx++; setTimeout(draw, 1000);
+    });
+  }
+  draw();
+}
+/* Sentence dictation from example sentences or sentence items. Punctuation
+   reading follows settings; checking ignores punctuation unless readPunct. */
+function sentenceDictate(root, pool, subject, task, book) {
+  var sents = pool.map(function (i) {
+    var isSent = /[。！？.!?]/.test(i.text) && i.text.length > 4;
+    return { text: isSent ? i.text : (i.example || ''), word: i.text, kind: i.kind,
+      meaning: i.exampleZh || i.meaning || '' };
+  }).filter(function (s) { return s.text; });
+  if (!sents.length) {
+    root.innerHTML = '<div class="card warm"><h2>句子默書</h2><p>呢批詞未有例句。可以去預設範本揀「句子默書」包，或者編輯詞彙加例句。</p>' +
+      '<div class="row"><button class="btn" id="sdTpl">去揀句子範本</button>' +
+      '<button class="btn ghost" id="sdBack">返回</button></div></div>';
+    $('#sdTpl', root).onclick = function () { go('templates'); };
+    $('#sdBack', root).onclick = function () { go(task ? 'task' : 'books', task ? { id: task.id } : {}); };
+    return;
+  }
+  var idx = 0, correct = 0;
+  function draw() {
+    if (idx >= sents.length) { practiceDone(root, task, book, correct, sents.length, '句子默書'); return; }
+    var s = sents[idx];
+    var lang = s.kind === 'en' ? 'en' : (S.settings.voiceLang === 'putonghua' ? 'putonghua' : 'yue');
+    var readText = s.text;
+    if (S.settings.readPunct) {
+      readText = readText.replace(/。/g, '。句號').replace(/，/g, '，逗號')
+        .replace(/！/g, '！感嘆號').replace(/？/g, '？問號')
+        .replace(/\./g, '. full stop').replace(/,/g, ', comma');
+    }
+    root.innerHTML = '<h2>📝 句子默書 ' + (idx + 1) + '/' + sents.length + '</h2>' +
+      '<p class="muted" style="text-align:center">聆聽語言：' + voiceLangLabel(lang) +
+      ' · 標點' + (S.settings.readPunct ? '會讀出嚟，核對計標點' : '唔讀，核對唔計標點') + '</p>' +
+      '<div style="text-align:center;margin:14px 0"><button class="btn teal" id="sdPlay" style="min-height:64px">🔊 聽句子（可重聽）</button></div>' +
+      '<label class="flabel">寫低成句（打字）或者寫喺簿再自評</label>' +
+      '<input type="text" id="sdInput" autocomplete="off" style="font-size:1.2rem">' +
+      '<div class="row" style="margin-top:12px"><button class="btn" id="sdCheck">核對</button>' +
+      '<button class="btn ghost" id="sdShow">睇答案自評</button></div><p id="sdFb"></p>';
+    $('#sdPlay', root).onclick = function () { speak(readText, lang); };
+    function finish(ok, given) {
+      if (ok) correct++;
+      recordMastery(s.word, ok, ok ? '' : C.errorCause(s.text, given || '')); save();
+      $('#sdFb', root).innerHTML = (ok ? '✅ 成句寫啱，好叻！' : '唔緊要，正確句子係：<strong>' + esc(s.text) + '</strong>') +
+        (s.meaning ? '<br><span class="muted">' + esc(s.meaning) + '</span>' : '');
+      setTimeout(function () { idx++; draw(); }, 1600);
+    }
+    $('#sdCheck', root).onclick = function () {
+      var given = $('#sdInput', root).value;
+      finish(C.checkSentence(s.text, given, S.settings.readPunct), given);
+    };
+    $('#sdShow', root).onclick = function () {
+      $('#sdFb', root).innerHTML = '答案：<strong>' + esc(s.text) + '</strong>' +
+        '<div class="row" style="margin-top:10px"><button class="btn teal small" id="sdRight">✅ 我寫啱</button>' +
+        '<button class="btn ghost small" id="sdWrong">寫錯咗</button></div>';
+      $('#sdRight', root).onclick = function () { finish(true, s.text); };
+      $('#sdWrong', root).onclick = function () { finish(false, ''); };
+    };
+  }
+  draw();
+}
 function pinyinQuiz(root, pool, task, book) {
   var zhPool = pool.filter(function (i) { return i.kind !== 'en' && i.pinyin; });
   if (!zhPool.length) {
@@ -1650,7 +1791,7 @@ function coverWrite(root, pool, subject, task, book) {
         var guess = $('#cwInput', root).value;
         var ok = C.checkAnswer(item.text, guess);
         if (ok) correct++;
-        recordMastery(item.text, ok); save();
+        recordMastery(item.text, ok, C.errorCause(item.text, guess)); save();
         $('#cwFb', root).innerHTML = ok ? '✅ 寫啱喇！' : '唔緊要，正確係 <strong>' + esc(item.text) + '</strong>（錯因：' + causeLabel(C.errorCause(item.text, guess)) + '）';
         setTimeout(function () { idx++; draw(); }, 1200);
       };
@@ -1661,7 +1802,7 @@ function coverWrite(root, pool, subject, task, book) {
 function causeLabel(code) {
   return { correct: '正確', blank: '未作答', 'double-letter': '雙寫字母', vowel: '母音混淆',
     'missing-letter': '漏字母', 'extra-letter': '多字母', 'letter-order': '字母次序',
-    'missing-or-extra': '漏／多字母', spelling: '拼寫', 'missing-char': '漏字',
+    'missing-or-extra': '漏／多字母', spelling: '拼寫', listening: '聆聽理解', 'missing-char': '漏字',
     'extra-char': '多字', 'similar-char': '形近／同音字' }[code] || code;
 }
 function shadowRead(root, pool, subject, task, book) {
@@ -1674,12 +1815,37 @@ function shadowRead(root, pool, subject, task, book) {
       '<div class="bigword">' + esc(item.text) + '</div>' +
       '<p class="muted" style="text-align:center">' + readingLine(item) + '</p>' +
       '<div class="row"><button class="btn teal" id="shPlay">🔊 聽示範</button>' +
-      (SR ? '<button class="btn" id="shRec">🎤 我讀一次</button>' : '') + '</div>' +
+      (SR ? '<button class="btn" id="shRec">🎤 我讀一次</button>' : '') +
+      '<button class="btn ghost" id="shTape">⏺ 錄低自己讀</button></div>' +
       (SR ? '<p id="shResult" class="muted" style="text-align:center"></p>'
-        : '<p class="muted">呢部裝置／瀏覽器唔支援語音辨識，唔會扮做到。可以聽示範跟住讀出聲，自己聽下啱唔啱。</p>') +
+        : '<p class="muted">呢部裝置／瀏覽器唔支援語音辨識，唔會扮做到。可以錄低自己讀，再播返嚟同示範對照，自己聽下啱唔啱；錄音只留喺呢頁，唔上傳唔保存。</p>') +
+      '<div id="shTapeBox" style="text-align:center"></div>' +
       '<button class="btn block" id="shNext" style="margin-top:14px">下一題</button>';
     $('#shPlay', root).onclick = function () { speakItem(item, subject); };
     $('#shNext', root).onclick = function () { idx++; draw(); };
+    $('#shTape', root).onclick = function () {
+      var box = $('#shTapeBox', root);
+      if (!navigator.mediaDevices || !window.MediaRecorder) {
+        box.innerHTML = '<p class="muted">呢部裝置唔支援錄音。可以聽示範跟住讀出聲，自己聽下啱唔啱。</p>'; return;
+      }
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+        var chunks = [], rec = new MediaRecorder(stream);
+        rec.ondataavailable = function (e) { chunks.push(e.data); };
+        rec.onstop = function () {
+          stream.getTracks().forEach(function (t) { t.stop(); });
+          var url = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }));
+          box.innerHTML = '<p class="muted small">你嘅錄音（只留呢頁，唔上傳）：</p>' +
+            '<audio controls src="' + url + '" style="width:100%;max-width:340px"></audio>' +
+            '<p class="muted small">播完再聽示範對照下。呢個唔係評分，鼓勵你開口讀就已經好好。</p>';
+        };
+        rec.start();
+        box.innerHTML = '<p>⏺ 錄緊…讀完撳停</p><button class="btn" id="shTapeStop">⏹ 停，播返俾我聽</button>';
+        $('#shTapeStop', box).onclick = function () { rec.stop(); };
+        setTimeout(function () { if (rec.state === 'recording') rec.stop(); }, 15000);
+      }).catch(function () {
+        box.innerHTML = '<p class="muted">開唔到麥克風，可能未俾權限。可以聽示範跟住讀出聲。</p>';
+      });
+    };
     if (SR) $('#shRec', root).onclick = function () {
       var rec = new SR();
       rec.lang = item.kind === 'en' ? 'en-GB' : (S.settings.voiceLang === 'putonghua' ? 'zh-CN' : 'zh-HK');
@@ -1830,7 +1996,7 @@ VIEWS.dictate = function (root, p) {
     var score = results.length ? Math.round(right / results.length * 100) : 0;
     task.lastScore = score;
     results.forEach(function (r) {
-      recordMastery(r.text, r.ok);
+      recordMastery(r.text, r.ok, r.cause);
       if (!r.ok) {
         var existing = S.wrong.filter(function (w) { return w.profile === S.activeProfile && w.text === r.text; })[0];
         if (existing) { existing.count = (existing.count || 1) + 1; existing.cause = r.cause; existing.nextReview = C.addDays(C.todayStr(), 1); existing.streak = 0; }
@@ -2150,6 +2316,119 @@ function downloadFile(name, content, type) {
   setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 800);
 }
 
+
+/* ----- mastery dashboard + parent weekly report ----- */
+function masteryRows() {
+  var today = C.todayStr();
+  return Object.keys(S.mastery)
+    .filter(function (k) { return k.indexOf(S.activeProfile + '|') === 0; })
+    .map(function (k) {
+      var m = S.mastery[k];
+      return { text: k.split('|')[1], level: m.level || 0, right: m.right || 0,
+        wrong: m.wrong || 0, streak: m.streak || 0, fam: C.familiarity(m),
+        nextReview: m.nextReview || '', lastCause: m.lastCause || '',
+        due: !!(m.nextReview && m.nextReview <= today && m.level < 3) };
+    })
+    .sort(function (x, y) { return (y.due - x.due) || (y.wrong - x.wrong) || (x.fam - y.fam); });
+}
+VIEWS.mastery = function (root) {
+  var rows = masteryRows();
+  var rep = C.weeklyReport(S, S.activeProfile, C.todayStr());
+  var targeted = C.targetedWords(S.mastery, S.wrong, S.activeProfile, C.todayStr(), 10);
+  var levelNames = ['新詞', '學習中', '要鞏固', '已掌握'];
+  var counts = [0, 0, 0, 0];
+  rows.forEach(function (r) { counts[Math.min(3, r.level)]++; });
+  var html = backBtn() + '<h2>🌱 學習進度</h2>' +
+    '<p class="muted">星只升唔跌，冇排名冇懲罰。呢度俾家長一眼睇明邊啲詞要跟進、幾時溫習。</p>' +
+    '<div class="grid4" style="grid-template-columns:1fr 1fr 1fr 1fr">' +
+    levelNames.map(function (n, i) {
+      return '<div class="card" style="margin:0;text-align:center"><strong style="font-size:1.5rem">' +
+        counts[i] + '</strong><br><span class="small">' + n + '</span></div>';
+    }).join('') + '</div>' +
+    '<div class="card warm"><strong>今日到期溫習：' + rep.dueCount + ' 個詞</strong>' +
+    '<p class="small" style="margin:.4em 0">按艾賓浩斯 1／3／7／14／30 日間隔，連續答啱會拉長間隔。</p>' +
+    (targeted.length
+      ? '<button class="btn block" id="mTarget">🎯 針對練習（到期＋常錯 ' + targeted.length + ' 詞）</button>'
+      : '<p class="muted">暫時冇要針對練習嘅詞，做得好！可以學新範本。</p>') + '</div>';
+  if (rep.causes.length) {
+    var maxC = rep.causes[0].count;
+    html += '<div class="card"><h3 style="margin-top:0">錯因統計</h3>' + rep.causes.map(function (c) {
+      return '<div class="row" style="align-items:center;margin:6px 0"><span class="noflex" style="min-width:110px">' +
+        esc(causeLabel(c.cause)) + '</span><div class="progress grow" style="margin:0"><i style="width:' +
+        Math.round(c.count / maxC * 100) + '%"></i></div><strong class="noflex">' + c.count + ' 次</strong></div>';
+    }).join('') + '<p class="muted small">針對練習會優先出呢啲錯因嘅詞。</p></div>';
+  }
+  html += '<h3>詞彙熟悉度</h3>' + (rows.length ? rows.slice(0, 30).map(function (r) {
+    var e = enrich(r.text);
+    return '<div class="list-item"><div class="grow"><strong style="font-size:1.1rem">' + esc(r.text) + '</strong> ' +
+      '<span class="badge ' + (r.level >= 3 ? 'teal' : 'soft') + '">' + levelNames[Math.min(3, r.level)] + '</span>' +
+      (r.due ? ' <span class="badge">今日到期</span>' : '') +
+      '<div class="muted small">' + readingLine(e) + ' · 答啱 ' + r.right + ' · 答錯 ' + r.wrong +
+      (r.lastCause ? ' · 最近錯因：' + esc(causeLabel(r.lastCause)) : '') +
+      (r.nextReview ? ' · 下次溫習 ' + esc(fmtDate(r.nextReview)) : '') + '</div>' +
+      '<div class="progress" style="margin:6px 0 0"><i style="width:' + r.fam + '%"></i></div></div>' +
+      '<strong class="noflex">' + r.fam + '%</strong></div>';
+  }).join('') : '<div class="card" style="text-align:center">' + LAMB_SVG +
+    '<p>未有學習紀錄。揀個範本開始默書，進度會喺度出現。</p>' +
+    '<button class="btn" id="mTpl">揀預設範本</button></div>') +
+    '<div class="row" style="margin-top:14px"><button class="btn teal" id="mReport">🖨️ 家長一週報告（列印／PDF）</button></div>';
+  root.innerHTML = html;
+  bindBack(root);
+  var mt = $('#mTarget', root);
+  if (mt) mt.onclick = function () {
+    var items = targeted.map(function (r) {
+      var e = enrich(r.text); e.id = C.uid('w'); e.selected = true; return e;
+    });
+    var task = { id: C.uid('task'), profile: S.activeProfile, title: '針對練習（到期＋常錯）',
+      subject: 'zh', date: C.todayStr(), joinReview: true, lastScore: null, items: items };
+    S.tasks.push(task); save();
+    go('practice', { taskId: task.id });
+  };
+  var mr = $('#mReport', root);
+  if (mr) mr.onclick = function () { go('report'); };
+  var mtpl = $('#mTpl', root);
+  if (mtpl) mtpl.onclick = function () { go('templates'); };
+};
+VIEWS.report = function (root) {
+  var rep = C.weeklyReport(S, S.activeProfile, C.todayStr());
+  var next = rep.dueCount
+    ? '今日有 ' + rep.dueCount + ' 個詞到期溫習，建議先做針對練習，唔使急住學新詞。'
+    : (rep.topWrong.length
+      ? '建議重溫常錯詞：' + rep.topWrong.slice(0, 3).map(function (w) { return w.text; }).join('、') + '，慢慢嚟。'
+      : '進度穩定，可以揀下一課範本，或者休息下。');
+  root.innerHTML = backBtn() + '<h2>🖨️ 家長一週報告</h2>' +
+    '<p class="muted no-print">資料只存呢部裝置，列印或者儲存 PDF 由你決定，唔會自動上傳。</p>' +
+    '<div class="card" id="reportCard" style="font-size:1.08rem;line-height:1.7">' +
+    '<h2 style="margin-top:0">默書詞書小管家 · 一週報告</h2>' +
+    '<p><strong>' + esc(profile().name) + '</strong> · ' + esc(fmtDate(rep.from)) + ' 至 ' + esc(fmtDate(rep.to)) + '</p>' +
+    '<p>📅 練習日數：<strong>' + rep.practiceDays + ' 日</strong>（活動 ' + rep.activities + ' 次，默書 ' +
+    rep.dictations + ' 次，練習 ' + rep.practices + ' 次）</p>' +
+    '<p>📚 學過詞彙：<strong>' + rep.learned + ' 個</strong> · 已掌握 <strong>' + rep.mastered +
+    ' 個</strong> · 學習中 ' + rep.learning + ' 個 · ⭐ ' + rep.stars + ' 粒星（只升唔跌）</p>' +
+    '<h3>常錯詞</h3>' + (rep.topWrong.length
+      ? '<ul>' + rep.topWrong.map(function (w) {
+          return '<li><strong>' + esc(w.text) + '</strong>（錯 ' + w.count + ' 次' +
+            (w.cause ? '，錯因：' + esc(causeLabel(w.cause)) : '') + '）</li>';
+        }).join('') + '</ul>'
+      : '<p>今週冇常錯詞紀錄，做得好！</p>') +
+    '<h3>錯因</h3><p>' + (rep.causes.length
+      ? rep.causes.map(function (c) { return esc(causeLabel(c.cause)) + ' ' + c.count + ' 次'; }).join('、')
+      : '暫時冇錯題紀錄') + '</p>' +
+    '<h3>下一步建議</h3><p>' + esc(next) + '</p>' +
+    '<p class="muted small">報告由本機紀錄生成，唔係學校成績，唔好同其他小朋友比較。</p></div>' +
+    '<div class="row no-print"><button class="btn" id="repPrint">🖨️ 列印／儲存 PDF</button>' +
+    '<button class="btn ghost" id="repShare">📤 分享摘要</button></div>' +
+    '<p class="muted small no-print">撳列印後，喺列印畫面揀「儲存為 PDF」就可以存檔或者傳俾家人。</p>';
+  bindBack(root, 'me');
+  $('#repPrint', root).onclick = function () { window.print(); };
+  $('#repShare', root).onclick = function () {
+    var text = '《默書詞書小管家》一週報告（' + rep.from + ' 至 ' + rep.to + '）：練習 ' +
+      rep.practiceDays + ' 日，學過 ' + rep.learned + ' 詞，已掌握 ' + rep.mastered + ' 詞，⭐' + rep.stars + '。';
+    if (navigator.share) navigator.share({ title: '一週報告', text: text }).catch(function () {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('報告摘要已複製'); });
+  };
+};
+
 /* ----- preset templates (incl. former graded packs, one taxonomy) ----- */
 function tplItem(w) {
   var e = Object.assign(enrich(w.text), w);
@@ -2161,13 +2440,18 @@ function tplCardHTML(pack) {
     '<div class="row" style="align-items:flex-start"><div class="grow"><strong style="font-size:1.1rem">' + esc(pack.title) + '</strong>' +
     '<div class="tpl-tags"><span class="tag">' + esc(subjectLabel(pack.subject)) + '</span>' +
     '<span class="tag stage">' + esc(stageLabel) + '</span><span class="tag">' + esc(pack.grade) + ' 建議</span>' +
-    '<span class="tag">' + esc(pack.theme) + '</span><span class="tag">' + pack.words.length + ' 詞</span>' +
-    '<span class="tag">' + esc(pack.level) + '</span></div></div>' +
+    '<span class="tag">' + esc(pack.theme) + '</span><span class="tag">' + pack.words.length +
+    (pack.format === '句子默書' ? ' 句' : ' 詞') + '</span>' +
+    '<span class="tag">' + esc(pack.level) + '</span>' +
+    (pack.term ? '<span class="tag stage">' + esc(pack.term) + ' · 第 ' + pack.lesson + ' 課 · 建議第 ' + pack.week + ' 週</span>' : '') +
+    (pack.format ? '<span class="tag">' + esc(pack.format) + '</span>' : '') +
+    ((S.settings.tplDone || []).indexOf(pack.id) >= 0 ? '<span class="tag teal">✓ 做過</span>' : '') +
+    '</div></div>' +
     (S.settings.mode === 'advanced' ? '<label class="checkrow noflex"><input type="checkbox" data-tplsel="' + pack.id + '" style="width:28px;height:28px"><span class="small">批量揀</span></label>' : '') +
     '</div>' +
     '<div class="row" style="margin-top:8px">' +
     '<button class="btn ghost small" data-tplprev="' + pack.id + '">👀 預覽詞表</button>' +
-    '<button class="btn small" data-tplstart="' + pack.id + '">✏️ 立即開始默書</button></div>' +
+    '<button class="btn small" data-tplstart="' + pack.id + '">✏️ 立即開始' + (pack.format === '句子默書' ? '句子默書' : '默書') + '</button></div>' +
     '<div class="tpl-words" id="tplw-' + pack.id + '">' +
     pack.words.map(function (w, i) {
       var strokeNote = w.kind === 'zh' ? (window.STROKES && window.STROKES[w.text[0]] ? ' · 有筆順動畫' : ' · 筆順未收錄，只描寫') : '';
@@ -2189,6 +2473,7 @@ VIEWS.templates = function (root) {
   var subj = S.settings.tplSubject || 'zh';
   var grade = S.settings.tplGrade || 'all';
   var theme = S.settings.tplTheme || 'all';
+  var format = S.settings.tplFormat || 'all';
   var kind = 'edb';
   function themesFor(s) {
     var seen = {};
@@ -2206,6 +2491,8 @@ VIEWS.templates = function (root) {
     }).join('') + '</div>' +
     '<div class="pills" id="tplGrades"></div>' +
     '<div class="pills" id="tplThemes"></div>' +
+    '<div class="pills" id="tplFormats"></div>' +
+    '<div id="tplSmart"></div>' +
     '<div class="searchbar"><input type="text" id="tplSearch" placeholder="🔍 搜尋範本或詞彙…" aria-label="搜尋範本"></div>' +
     '<div id="tplList"></div>' +
     (S.settings.mode === 'advanced'
@@ -2230,6 +2517,86 @@ VIEWS.templates = function (root) {
     $$('#tplThemes .pill', root).forEach(function (b) {
       b.onclick = function () { theme = b.dataset.th; S.settings.tplTheme = theme; save(); drawPills(); drawList(); };
     });
+    $('#tplFormats', root).innerHTML = [['all', '全部格式'], ['詞語默書', '詞語默書'],
+      ['句子默書', '句子默書'], ['拼音默書', '拼音默書'], ['英文串字＋意思', '英文串字＋意思'],
+      ['listen', '👂 聽默（只聽唔睇）']].map(function (f) {
+      return '<button class="pill' + (format === f[0] ? ' on' : '') + '" data-fmt="' + f[0] + '">' + f[1] + '</button>';
+    }).join('');
+    $$('#tplFormats .pill', root).forEach(function (b) {
+      b.onclick = function () { format = b.dataset.fmt; S.settings.tplFormat = format; save(); drawPills(); drawList(); };
+    });
+    drawSmart();
+  }
+  function smartWords(kind) {
+    if (kind === 'wrong') {
+      return C.targetedWords(S.mastery, S.wrong, S.activeProfile, C.todayStr(), 10)
+        .map(function (r) { return enrich(r.text); });
+    }
+    var packs = TPL.ALL.filter(function (p) {
+      return p.subject === subj && p.format !== '句子默書' &&
+        (grade === 'all' || p.grade === grade || p.stage === grade);
+    });
+    var words = [];
+    packs.forEach(function (p) {
+      if (kind === 'sprint' && p.level === '基礎') return;
+      p.words.forEach(function (w) { words.push(w); });
+    });
+    var seen = {}, uniq = [];
+    C.shuffle(words).forEach(function (w) {
+      var k = w.text.toLowerCase();
+      if (!seen[k]) { seen[k] = 1; uniq.push(w); }
+    });
+    return uniq.slice(0, 10);
+  }
+  function drawSmart() {
+    var box = $('#tplSmart', root);
+    if (!box) return;
+    var done = S.settings.tplDone || [];
+    var nextPack = null;
+    if (S.settings.elder) {
+      nextPack = TPL.ALL.filter(function (p) {
+        return p.subject === subj && p.format !== '句子默書' &&
+          (grade === 'all' || p.grade === grade || p.stage === grade) &&
+          done.indexOf(p.id) < 0;
+      })[0] || null;
+    }
+    box.innerHTML = '<div class="card warm"><strong>🧠 智能溫習包（自動生成）</strong>' +
+      '<p class="small" style="margin:.4em 0">溫習包混合之前課詞，衝刺包揀進階挑戰詞，錯題包跟你嘅錯題同到期溫習。</p>' +
+      '<div class="row" style="flex-wrap:wrap">' +
+      '<button class="btn teal small" data-smart="review">🔁 溫習包</button>' +
+      '<button class="btn teal small" data-smart="sprint">🚀 測驗前衝刺包</button>' +
+      '<button class="btn teal small" data-smart="wrong">🔖 錯題重溫包</button></div>' +
+      (nextPack ? '<p style="margin:.6em 0 0"><strong>👵 推薦下一課：' + esc(nextPack.title) + '</strong>（' +
+        esc(nextPack.term || '') + ' · 第 ' + nextPack.lesson + ' 課） ' +
+        '<button class="btn small" data-nextpack="' + nextPack.id + '">開始呢課</button></p>' : '') +
+      '</div>';
+    $$('[data-smart]', box).forEach(function (b) {
+      b.onclick = function () {
+        var words = smartWords(b.dataset.smart);
+        if (!words.length) { toast(b.dataset.smart === 'wrong' ? '暫時冇錯題，做得好！' : '呢個篩選暫時冇詞，試下全部年級'); return; }
+        var names = { review: '溫習包', sprint: '測驗前衝刺包', wrong: '錯題重溫包' };
+        var task = { id: C.uid('task'), profile: S.activeProfile,
+          title: names[b.dataset.smart] + '默書', subject: subj === 'py' ? 'zh' : subj,
+          date: C.todayStr(), joinReview: true, lastScore: null,
+          items: words.map(function (w) { var e = Object.assign(enrich(w.text), w); e.id = C.uid('w'); e.selected = true; return e; }) };
+        S.tasks.push(task); logActivity('create-task', task.title); save();
+        go('dictate', { taskId: task.id });
+      };
+    });
+    var nb = $('[data-nextpack]', box);
+    if (nb) nb.onclick = function () {
+      var pack = packById(nb.dataset.nextpack);
+      if (pack) startPack(pack);
+    };
+  }
+  function startPack(pack) {
+    if (!S.settings.tplDone) S.settings.tplDone = [];
+    if (S.settings.tplDone.indexOf(pack.id) < 0) S.settings.tplDone.push(pack.id);
+    var task = { id: C.uid('task'), profile: S.activeProfile, title: pack.title + ' 默書',
+      subject: pack.subject, date: C.todayStr(), joinReview: true, lastScore: null,
+      items: pack.words.map(tplItem) };
+    S.tasks.push(task); logActivity('create-task', task.title); save();
+    go('dictate', { taskId: task.id });
   }
   function filtered() {
     var q = ($('#tplSearch', root).value || '').trim().toLowerCase();
@@ -2238,6 +2605,8 @@ VIEWS.templates = function (root) {
       if (grade === 'KS1' || grade === 'KS2') { if (p.stage !== grade) return false; }
       else if (grade !== 'all' && p.grade !== grade) return false;
       if (theme !== 'all' && p.theme !== theme) return false;
+      if (format === 'listen') { /* listen-only dictation works for every pack */ }
+      else if (format !== 'all' && p.format !== format) return false;
       if (q && (p.title + p.theme + p.words.map(function (w) { return w.text; }).join(' ')).toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
@@ -2265,14 +2634,7 @@ VIEWS.templates = function (root) {
       };
     });
     $$('[data-tplstart]', root).forEach(function (b) {
-      b.onclick = function () {
-        var pack = packById(b.dataset.tplstart);
-        var task = { id: C.uid('task'), profile: S.activeProfile, title: pack.title + ' 默書',
-          subject: pack.subject, date: C.todayStr(), joinReview: true, lastScore: null,
-          items: pack.words.map(tplItem) };
-        S.tasks.push(task); logActivity('create-task', task.title); save();
-        go('dictate', { taskId: task.id });
-      };
+      b.onclick = function () { startPack(packById(b.dataset.tplstart)); };
     });
     $$('[data-tpltask]', root).forEach(function (b) {
       b.onclick = function () {
@@ -2650,7 +3012,9 @@ VIEWS.me = function (root) {
     '<p class="muted">常錯原因：' + (Object.keys(causeCount).length
       ? Object.keys(causeCount).map(function (c) { return causeLabel(c) + ' ' + causeCount[c]; }).join('、')
       : '暫時冇錯題紀錄') + '</p>' +
-    '<p class="muted small">建議：' + (dueReviewWords().length ? '今日有 ' + dueReviewWords().length + ' 個詞到期複習，做完先再學新詞。' : '今日冇到期複習，可以學新詞或者休息。') + '</p></div>' +
+    '<p class="muted small">建議：' + (dueReviewWords().length ? '今日有 ' + dueReviewWords().length + ' 個詞到期複習，做完先再學新詞。' : '今日冇到期複習，可以學新詞或者休息。') + '</p>' +
+    '<div class="row"><button class="btn teal small" id="meMastery">🌱 學習進度同針對練習</button>' +
+    '<button class="btn small" id="meReport">🖨️ 列印／儲存 PDF 報告</button></div></div>' +
     '<div class="card"><h3 style="margin-top:0">介面</h3>' +
     '<label class="flabel">語言</label><div class="seg" id="langSeg">' +
     [['zh-Hant', '繁體中文'], ['zh-Hans', '简体中文'], ['en', 'English']].map(function (l) {
@@ -2743,6 +3107,8 @@ VIEWS.me = function (root) {
       };
     });
   }
+  $('#meMastery', root).onclick = function () { go('mastery'); };
+  $('#meReport', root).onclick = function () { go('report'); };
   segBind('langSeg', 'l', function (v) { st.lang = v; save(); render(); });
   segBind('modeSeg', 'm', function (v) { st.mode = v; save(); render(); });
   segBind('fontSeg', 'f', function (v) { st.font = v; save(); applyPrefs(); });
