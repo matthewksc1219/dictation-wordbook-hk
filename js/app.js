@@ -4,7 +4,7 @@
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA, TPL = window.DWB_TEMPLATES || { ALL: [] };
 var CLS = window.DWB_CLASSIFY || null, PSG = window.DWB_PASSAGE || { PASSAGES: [] };
-var VERSION = '1.0.7';
+var VERSION = '1.0.8';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -283,6 +283,7 @@ function render() {
   var fn = VIEWS[view.name] || VIEWS.home;
   $('#app').innerHTML = '';
   fn($('#app'), view.params);
+  guideAfterRender();
 }
 function el(html) { var d = document.createElement('div'); d.innerHTML = html; return d; }
 function backBtn(label) { return '<button class="btn ghost small" data-act="back">‹ ' + esc(label || t('back')) + '</button>'; }
@@ -3322,6 +3323,143 @@ function passageSession(root, p) {
   }
   draw();
 }
+
+/* ----- layout guidance: role onboarding, wizard, help, demo ----- */
+var GUIDE_FLOWS = {
+  templates: { title: '揀範本默書', steps: [
+    ['揀科目同年級', '撳上面「中文／英文／普通話」，再揀 P1–P6。'],
+    ['揀一課範本', '撳範本卡睇詞語，唔識拼音都得，有讀音。'],
+    ['開始默書', '撳「立即開始默書」，App 逐個讀，寫完對答案。']] },
+  photo: { title: '影相入詞', steps: [
+    ['影詞表相', '對正詞表影相，或者喺相簿揀相。'],
+    ['校對詞語', 'App 列出認到嘅詞，逐個檢查，錯嘅改返。'],
+    ['建立任務', '撳「建立默書任務」，之後就可以開始默。']] },
+  marking: { title: '批改默書', steps: [
+    ['揀批改方法', '打字自動批、影手寫相批、或者逐字撳啱錯。'],
+    ['睇逐字結果', '啱綠剔、錯紅圈連正確寫法，爭議字可改判。'],
+    ['評語同跟進', '改評語加簽名，列印報告，錯字入錯題本重默。']] },
+  elder: { title: '長者幫孫', steps: [
+    ['揀範本', '撳大掣「揀默書範本」，唔使自己入詞。'],
+    ['App 代讀', '撳「開始默書」，App 讀英文普通話，孫寫字。'],
+    ['照大字對答案', '答案大字顯示，照字形對，啱咗幾多個一睇明。']] }
+};
+var HELP_TEXT = {
+  home: '首頁：揀範本、影相入詞、或者開始今日默書。唔知點做就撳「睇示範」。',
+  templates: '範本頁：揀科目年級，撳範本卡預覽，撳「立即開始默書」。進階模式可按用字分類篩選。',
+  create: '入詞頁：打字、貼上或者影相，校對好先建立任務。',
+  dictate: '默書頁：聽 App 讀，寫喺紙上，寫完撳對答案。',
+  score: '批改頁：睇啱咗幾多、逐字結果、改評語、列印報告、重默錯題。',
+  passage: '全篇默書：揀短文或範文，聽寫／背默／填空默，逐句對答案。',
+  classify: '分類練習：揀一種練習，逐題答，答錯有溫和提示講分別。',
+  wrong: '錯題本：錯過嘅字喺度，按日子溫習，啱多次就會畢業。',
+  me: '我的：改身份角色、字體、模式、備份同設定。'
+};
+function showRoleOnboarding() {
+  var m = modal('<h2 style="text-align:center">你好！邊個用呢個 App？</h2>' +
+    '<p class="muted" style="text-align:center">揀身份，我哋俾啱你嘅版面同引導。之後隨時喺「我的」改。</p>' +
+    '<div class="grid2">' +
+    '<button class="entry" data-role="parent"><span class="ic">👨‍👩‍👧</span>家長</button>' +
+    '<button class="entry" data-role="elder"><span class="ic">👵</span>長者幫孫</button>' +
+    '<button class="entry" data-role="teacher"><span class="ic">👩‍🏫</span>老師</button>' +
+    '<button class="entry" data-role="kid"><span class="ic">🧒</span>小朋友自己</button></div>' +
+    '<button class="btn ghost block" id="roleSkip">跳過，之後再揀</button>');
+  $$('[data-role]', m).forEach(function (b) {
+    b.onclick = function () {
+      var role = b.dataset.role;
+      S.settings.role = role; S.settings.guideSeen = true;
+      if (role === 'elder') { S.settings.elder = true; S.settings.fontSize = 'xlarge'; }
+      if (role === 'teacher') { S.settings.mode = 'advanced'; }
+      if (role === 'kid') { S.settings.mode = 'general'; }
+      save(); closeModal(); render();
+      go('wizard', { flow: role === 'elder' ? 'elder' : 'templates' });
+    };
+  });
+  $('#roleSkip', m).onclick = function () { S.settings.guideSeen = true; save(); closeModal(); };
+}
+function helpModal() {
+  var txt = HELP_TEXT[view.name] || '撳下面分頁去唔同功能；唔知點做可以睇示範流程。';
+  var m = modal('<h2>🆘 唔識點算</h2><p style="font-size:1.1rem">' + esc(txt) + '</p>' +
+    '<div class="row" style="flex-wrap:wrap">' +
+    '<button class="btn small" data-wiz="templates">揀範本引導</button>' +
+    '<button class="btn small" data-wiz="photo">影相入詞引導</button>' +
+    '<button class="btn small" data-wiz="marking">批改引導</button>' +
+    '<button class="btn small" data-wiz="elder">長者幫孫引導</button></div>' +
+    '<button class="btn teal block" id="helpDemo" style="margin-top:10px">▶️ 睇示範默書（唔影響真資料）</button>' +
+    '<button class="btn ghost block" id="helpRole">👤 改身份角色（家長／長者／老師／小朋友）</button>' +
+    '<button class="btn ghost block" id="helpClose">關閉</button>');
+  $$('[data-wiz]', m).forEach(function (b) {
+    b.onclick = function () { closeModal(); go('wizard', { flow: b.dataset.wiz }); };
+  });
+  $('#helpDemo', m).onclick = function () { closeModal(); go('demo'); };
+  $('#helpRole', m).onclick = function () { closeModal(); showRoleOnboarding(); };
+  $('#helpClose', m).onclick = closeModal;
+}
+function guideAfterRender() {
+  var app = $('#app');
+  if (!app) return;
+  var fab = document.createElement('button');
+  fab.className = 'btn small'; fab.id = 'helpFab'; fab.textContent = '🆘 唔識點算';
+  fab.style.cssText = 'position:fixed;right:12px;bottom:84px;z-index:40;box-shadow:0 4px 14px rgba(0,0,0,.18)';
+  fab.onclick = helpModal;
+  app.appendChild(fab);
+  if (!S.settings.tipsSeen) S.settings.tipsSeen = {};
+  var tip = { templates: '小提示：撳範本卡可以預覽詞語，唔使入 Key 就用到。',
+    passage: '小提示：範文可以逐句聽寫、背默或者填空默。',
+    classify: '小提示：分類練習答錯唔扣星，會講明分別。' }[view.name];
+  if (tip && !S.settings.tipsSeen[view.name] && !S.settings.reduceMotion) {
+    var bubble = document.createElement('div');
+    bubble.className = 'card warm'; bubble.textContent = '💡 ' + tip + '（撳一下收起，唔再彈）';
+    bubble.style.cursor = 'pointer';
+    bubble.onclick = function () { S.settings.tipsSeen[view.name] = true; save(); bubble.remove(); };
+    app.insertBefore(bubble, app.firstChild);
+  }
+  if (!S.settings.role && !S.settings.guideSeen && view.name === 'home') showRoleOnboarding();
+}
+VIEWS.wizard = function (root, p) {
+  var flow = GUIDE_FLOWS[p.flow] || GUIDE_FLOWS.templates;
+  var step = p.step || 0;
+  var s = flow.steps[step];
+  root.innerHTML = backBtn() + '<h2>' + esc(flow.title) + '引導</h2>' +
+    '<p class="muted">第 ' + (step + 1) + ' 步／共 ' + flow.steps.length + ' 步</p>' +
+    '<div class="progress"><i style="width:' + Math.round((step + 1) / flow.steps.length * 100) + '%"></i></div>' +
+    '<div class="card warm" style="text-align:center;padding:28px 16px">' +
+    '<div style="font-size:2.6rem">' + ['①', '②', '③'][step] + '</div>' +
+    '<h3 style="font-size:1.4rem">' + esc(s[0]) + '</h3><p style="font-size:1.15rem">' + esc(s[1]) + '</p></div>' +
+    '<div class="row"><button class="btn ghost" id="wizPrev"' + (step === 0 ? ' disabled' : '') + '>‹ 上一步</button>' +
+    (step < flow.steps.length - 1
+      ? '<button class="btn grow" id="wizNext">下一步 ›</button>'
+      : '<button class="btn teal grow" id="wizDone">明白，開始用</button>') + '</div>' +
+    '<button class="btn ghost block" id="wizSkip" style="margin-top:8px">跳過引導（熟手）</button>';
+  bindBack(root);
+  var nx = $('#wizNext', root); if (nx) nx.onclick = function () { go('wizard', { flow: p.flow, step: step + 1 }); };
+  var pv = $('#wizPrev', root); if (pv) pv.onclick = function () { go('wizard', { flow: p.flow, step: step - 1 }); };
+  var dn = $('#wizDone', root);
+  if (dn) dn.onclick = function () {
+    go(p.flow === 'photo' ? 'create' : p.flow === 'marking' ? 'home' : 'templates',
+       p.flow === 'photo' ? { mode: 'photo' } : {});
+  };
+  $('#wizSkip', root).onclick = function () { go('home'); };
+};
+VIEWS.demo = function (root) {
+  var words = ['學校', '朋友', '快樂'];
+  var elder = S.settings.elder;
+  root.innerHTML = backBtn() + '<h2>示範默書</h2>' +
+    '<p class="muted">示範用詞，唔影響你嘅真資料。' + (elder ? '大字慢速，慢慢睇。' : '') + '</p>' +
+    words.map(function (w, i) {
+      return '<div class="card" style="text-align:center">' +
+        '<div style="font-size:' + (elder ? '3rem' : '2.2rem') + ';font-weight:800">' + esc(w) + '</div>' +
+        '<button class="btn small" data-demo-say="' + esc(w) + '">🔊 聽讀音</button> ' +
+        '<span class="muted small">第 ' + (i + 1) + '／' + words.length + ' 個</span></div>';
+    }).join('') +
+    '<div class="card warm"><strong>示範批改：</strong>啱咗 3／3 ✅✅✅<br>' +
+    '評語：「學校、朋友、快樂都寫啱，好叻！」錯字會入錯題本慢慢練，唔扣星。</div>' +
+    '<button class="btn teal block" id="demoGo">明白，去揀範本真默書</button>';
+  bindBack(root);
+  $$('[data-demo-say]', root).forEach(function (b) {
+    b.onclick = function () { speak(b.dataset.demoSay, 'yue', { rate: elder ? 0.7 : 0.9 }); };
+  });
+  $('#demoGo', root).onclick = function () { go('templates'); };
+};
 
 VIEWS.reading = function (root) {
   root.innerHTML = backBtn() + '<h2>閱讀查詞</h2>' +
