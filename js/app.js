@@ -2,8 +2,8 @@
    All data stays on this device (localStorage). No account, no ads, no server. */
 (function () {
 'use strict';
-var C = window.DWBCore, DATA = window.DWB_DATA;
-var VERSION = '1.0.4';
+var C = window.DWBCore, DATA = window.DWB_DATA, TPL = window.DWB_TEMPLATES || { ALL: [] };
+var VERSION = '1.0.5';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -60,7 +60,8 @@ function defaultSettings() {
   return { lang: 'zh-Hant', mode: 'general', font: 'std', lowStim: false,
     voiceLang: 'yue', voiceTone: 1, speed: 1, repeatGap: 3, wordRepeat: 2, sentRepeat: 3,
     writeSecPerChar: 6, readPunct: false, order: 'seq', showPinyin: true, toneColor: true,
-    dictMode: 'self', timerOn: true, byok: [], lastBackupAt: null, backupSnoozeUntil: null };
+    dictMode: 'self', timerOn: true, byok: [], lastBackupAt: null, backupSnoozeUntil: null,
+    elder: false, voiceGuide: false, guideSeen: false, tplSubject: 'zh', tplGrade: 'all', tplTheme: 'all' };
 }
 function seedDemo() {
   var today = C.todayStr();
@@ -241,14 +242,14 @@ var view = { name: 'home', params: {} };
 function go(name, params) { stopSpeak(); view = { name: name, params: params || {} }; render(); window.scrollTo(0, 0); }
 function applyPrefs() {
   document.body.className = (S.settings.font === 'lg' ? 'font-lg' : S.settings.font === 'xl' ? 'font-xl' : '') +
-    (S.settings.lowStim ? ' low-stim' : '');
+    (S.settings.lowStim ? ' low-stim' : '') + (S.settings.elder ? ' elder font-xl low-stim' : '');
   document.documentElement.lang = S.settings.lang === 'en' ? 'en' : (S.settings.lang === 'zh-Hans' ? 'zh-Hans' : 'zh-Hant-HK');
 }
 function renderNav() {
   var due = dueReviewWords().length;
   var tabs = [['home', '📖', t('home')], ['books', '📚', t('books')], ['me', '🌻', t('me')]];
   $('#bottomNav').innerHTML = tabs.map(function (tb) {
-    var on = (view.name === tb[0]) || (tb[0] === 'home' && ['task','create','recognize','dictate','score','wrong','practice','plan','reading','pair','packs'].indexOf(view.name) >= 0) ||
+    var on = (view.name === tb[0]) || (tb[0] === 'home' && ['task','create','recognize','dictate','score','wrong','practice','plan','reading','pair','packs','templates'].indexOf(view.name) >= 0) ||
       (tb[0] === 'books' && ['book','learn'].indexOf(view.name) >= 0);
     return '<button class="' + (on ? 'on' : '') + '" data-nav="' + tb[0] + '"><span class="ic">' + tb[1] + '</span>' + esc(tb[2]) +
       (tb[0] === 'home' && due ? '<span class="dot">' + due + '</span>' : '') + '</button>';
@@ -311,70 +312,147 @@ VIEWS.home = function (root) {
   var tasks = myTasks().slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
   var todayTask = tasks.filter(function (x) { return x.date === today; })[0] || tasks.filter(function (x) { return x.date > today; })[0] || tasks[0];
   var due = dueReviewWords();
-  var html = '<h2>' + esc(greeting()) + '，' + esc(t('ready')) + '</h2>' +
-    '<div class="card warm" style="padding:10px 14px;margin:8px 0"><div class="row" style="align-items:center;gap:10px">' +
-    '<div class="noflex">' + LAMB_SVG.replace('width:64px;height:64px', 'width:42px;height:42px') + '</div>' +
-    '<div class="small"><strong>公開 WebApp 版</strong> · ' + esc(t('privacyShort')) +
-    '<div class="muted small">' + esc(t('firstNet')) + '</div></div>' +
-    '<button class="btn ghost small noflex" id="installBtn" style="min-height:42px;padding:6px 14px">加入主畫面</button></div></div>' +
-    '<h3>' + esc(t('create')) + '</h3><div class="grid4">' +
-    '<div class="entry" data-go="photo"><span class="ic">📷</span>' + esc(t('photo')) + '</div>' +
-    '<div class="entry" data-go="album"><span class="ic">🖼️</span>' + esc(t('album')) + '</div>' +
-    '<div class="entry" data-go="text"><span class="ic">✏️</span>' + esc(t('textIn')) + '</div>' +
-    '<div class="entry" data-go="review"><span class="ic">🔁</span>' + esc(t('review')) +
-      (due.length ? ' <span class="badge">' + due.length + '</span>' : '') + '</div></div>';
+  /* Elder mode: only three big things on the first screen. */
+  if (S.settings.elder) {
+    root.innerHTML = '<h2 style="font-size:1.5rem">' + esc(greeting()) + '，幫孫預備默書</h2>' +
+      '<p class="muted">唔使登入、唔使入 Key，揀範本就開始得。撳錯唔會冇晒資料。</p>' +
+      '<div class="elder-big">' +
+      '<div class="entry main" data-elder="templates"><span class="ic">📚</span>1. 揀默書範本<div class="muted small">中文／英文／普通話，唔使自己入詞</div></div>' +
+      '<div class="entry" data-elder="photo"><span class="ic">📷</span>2. 影相入詞<div class="muted small">影學校詞表（要 Key，可叫仔女幫手入一次）</div></div>' +
+      '<div class="entry" data-elder="dictate"><span class="ic">✏️</span>3. 開始默書<div class="muted small">' +
+        (todayTask ? esc(todayTask.title) + ' · ' + esc(fmtDate(todayTask.date)) : '未有任務，先揀範本') + '</div></div></div>' +
+      '<div class="row"><button class="btn ghost" id="elderHelp">🆘 唔識點算</button>' +
+      '<button class="btn ghost" id="elderOff">返去一般版面</button></div>' +
+      '<p class="privacy-line">資料只存呢部裝置，離線都用到範本同默書，冇廣告唔彈付費。</p>';
+    $$('[data-elder]', root).forEach(function (b) {
+      b.onclick = function () {
+        if (b.dataset.elder === 'templates') go('templates');
+        else if (b.dataset.elder === 'photo') go('create', { mode: 'photo', capture: true });
+        else if (todayTask) go('dictate', { taskId: todayTask.id });
+        else go('templates');
+      };
+    });
+    $('#elderHelp', root).onclick = function () { elderHelp(); };
+    $('#elderOff', root).onclick = function () { S.settings.elder = false; save(); render(); };
+    return;
+  }
+  var html = '<h2>' + esc(greeting()) + '，' + esc(t('ready')) + '</h2>';
+  if (!S.settings.guideSeen) {
+    html += '<div class="card warm guide-card"><strong>👋 第一次用？三步開始默書</strong>' +
+      '<p class="small" style="margin:.4em 0">1. 揀預設範本（唔使入 Key）或影相入詞 → 2. 預覽詞表 → 3. 開始默書。唔使先入設定。</p>' +
+      '<div class="row"><button class="btn small" id="guideGo">揀範本開始</button>' +
+      '<button class="btn ghost small" id="guideElder">👵 長者幫孫模式</button>' +
+      '<button class="btn ghost small" id="guideSkip">略過</button></div></div>';
+  }
+  /* 1) Today's dictation first and most prominent. */
   if (todayTask) {
     var plan = C.countdownPlan(todayTask.date, today);
-    html += '<h3>' + esc(t('today')) + '</h3><div class="card">' +
-      '<div class="row"><div><span class="badge teal">' + esc(subjectLabel(todayTask.subject)) + '</span> ' +
+    html += '<div class="card today-hero"><span class="badge">' + esc(t('today')) + '</span> ' +
+      '<span class="badge teal">' + esc(subjectLabel(todayTask.subject)) + '</span> ' +
       (todayTask.demo ? '<span class="badge soft">' + esc(t('demo')) + '</span>' : '') +
-      '<h2 style="margin:.3em 0">' + esc(todayTask.title) + '</h2>' +
-      '<div class="muted">' + esc(fmtDate(todayTask.date)) + (plan.daysLeft === 0 ? ' · 就係今日' : plan.daysLeft > 0 ? ' · 仲有 ' + plan.daysLeft + ' 日' : ' · 已過期，可改日期') + '</div>' +
-      '<div class="muted">' + todayTask.items.length + ' 個詞彙' +
+      '<div class="row" style="align-items:center"><div><h2 style="margin:.3em 0;font-size:1.5rem">' + esc(todayTask.title) + '</h2>' +
+      '<div class="muted">' + esc(fmtDate(todayTask.date)) + (plan.daysLeft === 0 ? ' · 就係今日' : plan.daysLeft > 0 ? ' · 仲有 ' + plan.daysLeft + ' 日' : ' · 已過期，可改日期') +
+      ' · ' + todayTask.items.length + ' 個詞彙' +
       (todayTask.lastScore != null ? ' · 上次得分 ' + todayTask.lastScore : '') + '</div></div>' +
       '<div class="noflex">' + LAMB_SVG + '</div></div>' +
-      '<div class="row" style="margin-top:12px"><button class="btn teal" id="todayPractice">🔊 ' + esc(t('startPractice')) + '</button>' +
-      '<button class="btn" id="todayDict">✏️ ' + esc(t('startDict')) + '</button></div>' +
+      '<div class="row" style="margin-top:12px"><button class="btn" id="todayDict">✏️ ' + esc(t('startDict')) + '</button>' +
+      '<button class="btn teal" id="todayPractice">🔊 ' + esc(t('startPractice')) + '</button></div>' +
       '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="todayOpen">打開任務</button>' +
       '<button class="btn ghost small" id="todayPlan">倒數溫習計劃</button></div></div>';
   } else {
-    html += '<div class="card warm" style="text-align:center">' + LAMB_SVG +
-      '<p>未有默書任務。撳上面「輸入文字」或者影相，整第一個任務啦。</p></div>';
+    html += '<div class="card today-hero" style="text-align:center">' + LAMB_SVG +
+      '<h2>未有默書任務</h2><p>揀一個預設範本，三步就開始到，唔使入 Key。</p>' +
+      '<button class="btn" id="emptyTpl">📚 揀預設範本</button></div>';
   }
-  html += '<div class="row" style="align-items:center"><h3 style="flex:1">' + esc(t('recent')) + '</h3>' +
-    '<button class="btn ghost small noflex" id="wrongBtn">🔖 ' + esc(t('wrongBook')) + '</button></div>';
-  if (!tasks.length) html += '<p class="muted">未有任務。</p>';
-  tasks.slice(0, 8).forEach(function (task) {
-    html += '<div class="list-item" data-task="' + task.id + '" style="cursor:pointer">' +
-      '<div class="noflex" style="text-align:center;background:linear-gradient(150deg,#f6c453,#e07b39);color:#fff;border-radius:14px;padding:8px 12px;font-weight:800">' +
-      esc(task.date.slice(8)) + '日<br><span class="small">' + esc(task.date.slice(5, 7)) + '月</span></div>' +
-      '<div class="grow"><strong>' + esc(task.title) + '</strong><div class="muted small">' +
-      esc(subjectLabel(task.subject)) + ' · ' + task.items.length + ' 詞彙' +
-      (task.lastScore != null ? ' · 得分 ' + task.lastScore : '') + '</div></div><span>›</span></div>';
-  });
+  /* 2) Three main ways to create. */
+  html += '<h3>' + esc(t('create')) + '</h3><div class="create3">' +
+    '<div class="entry main" data-go="templates"><span class="ic">📚</span>預設範本<div class="muted small">按年級揀</div></div>' +
+    '<div class="entry" data-go="photo"><span class="ic">📷</span>' + esc(t('photo')) + '</div>' +
+    '<div class="entry" data-go="text"><span class="ic">✏️</span>' + esc(t('textIn')) + '</div></div>' +
+    '<div class="row" style="margin-top:10px">' +
+    '<button class="btn ghost small" data-go="album">🖼️ ' + esc(t('album')) + '</button>' +
+    '<button class="btn ghost small" data-go="review">🔁 ' + esc(t('review')) + (due.length ? '（' + due.length + '）' : '') + '</button>' +
+    '<button class="btn ghost small" id="wrongBtn">🔖 ' + esc(t('wrongBook')) + '</button></div>' +
+    '<div class="searchbar"><input type="text" id="homeSearch" placeholder="🔍 搜尋任務、詞書、範本、詞彙…" aria-label="搜尋"></div>' +
+    '<div id="searchResults"></div>';
+  /* 3) Recent tasks folded, with category pills. */
+  html += '<details class="fold" ' + (tasks.length ? 'open' : '') + '><summary>' + esc(t('recent')) + '（' + tasks.length + '）</summary>' +
+    '<div class="pills" id="taskPills">' +
+    [['all', '全部'], ['today', '今日'], ['upcoming', '即將'], ['done', '已完成']].map(function (f, i) {
+      return '<button class="pill' + (i === 0 ? ' on' : '') + '" data-tf="' + f[0] + '">' + f[1] + '</button>';
+    }).join('') + '</div><div id="taskList"></div></details>';
+  /* 4) Tools grouped and folded in advanced; slim row in general. */
   if (S.settings.mode === 'advanced') {
-    html += '<h3>進階工具</h3><div class="grid4">' +
-      '<div class="entry" data-tool="packs"><span class="ic">🎒</span>分級詞庫包</div>' +
+    html += '<details class="fold"><summary>進階工具</summary><div class="grid4">' +
       '<div class="entry" data-tool="reading"><span class="ic">📖</span>閱讀查詞</div>' +
       '<div class="entry" data-tool="pair"><span class="ic">👨‍👩‍👧</span>親子雙人</div>' +
-      '<div class="entry" data-tool="teacher"><span class="ic">🏫</span>教師區</div></div>';
+      '<div class="entry" data-tool="teacher"><span class="ic">🏫</span>教師區</div>' +
+      '<div class="entry" data-tool="plan"><span class="ic">🗓️</span>溫習計劃</div></div></details>';
   } else {
-    html += '<div class="grid4" style="margin-top:14px">' +
-      '<div class="entry" data-tool="packs"><span class="ic">🎒</span>分級詞庫包</div>' +
-      '<div class="entry" data-tool="reading"><span class="ic">📖</span>閱讀查詞</div>' +
-      '<div class="entry" data-tool="pair"><span class="ic">👨‍👩‍👧</span>親子雙人</div>' +
-      '<div class="entry" data-tool="plan"><span class="ic">🗓️</span>溫習計劃</div></div>';
+    html += '<div class="row" style="margin-top:6px">' +
+      '<button class="btn ghost small" data-tool="reading">📖 閱讀查詞</button>' +
+      '<button class="btn ghost small" data-tool="pair">👨‍👩‍👧 親子雙人</button>' +
+      '<button class="btn ghost small" data-tool="plan">🗓️ 溫習計劃</button></div>';
   }
   var bk = C.backupStatus(S.settings.lastBackupAt, S.settings.backupSnoozeUntil, today);
   var hasOwnData = S.tasks.some(function (x) { return !x.demo; }) || S.books.some(function (x) { return !x.demo; }) || S.activity.length >= 3;
   if (bk.due && hasOwnData) {
     html += '<div class="card warm" id="backupCard"><strong>💾 記得備份</strong>' +
       '<p class="small" style="margin:.4em 0">' + (bk.days == null ? '你未匯出過備份。' : '你已經 ' + bk.days + ' 日冇匯出備份。') +
-      '資料只存呢部裝置，換機或者清網站資料會冇晒；匯出備份唔包 AI Key，可以自己上載去 Google Drive／OneDrive。唔好清網站資料。</p>' +
+      '資料只存呢部裝置，換機或者清網站資料會冇晒；匯出備份唔包 AI Key。唔好清網站資料。</p>' +
       '<div class="row"><button class="btn small" id="homeExport">⬇ 立即匯出備份</button>' +
       '<button class="btn ghost small" id="homeSnooze">稍後提醒</button></div></div>';
   }
+  html += '<p class="privacy-line">公開 WebApp 版 · ' + esc(t('privacyShort')) + ' ' + esc(t('firstNet')) +
+    ' <button class="btn ghost small" id="installBtn" style="min-height:40px;padding:4px 12px">加入主畫面</button></p>';
   root.innerHTML = html;
+  function taskCat(task) {
+    if (task.lastScore != null && task.date < today) return 'done';
+    if (task.date === today) return 'today';
+    if (task.date > today) return 'upcoming';
+    return task.lastScore != null ? 'done' : 'today';
+  }
+  function drawTasks(cat) {
+    var list = tasks.filter(function (x) { return cat === 'all' || taskCat(x) === cat; });
+    $('#taskList', root).innerHTML = list.length ? list.slice(0, 12).map(function (task) {
+      return '<div class="list-item" data-task="' + task.id + '" style="cursor:pointer">' +
+        '<div class="noflex" style="text-align:center;background:linear-gradient(150deg,#f6c453,#e07b39);color:#fff;border-radius:14px;padding:8px 12px;font-weight:800">' +
+        esc(task.date.slice(8)) + '日<br><span class="small">' + esc(task.date.slice(5, 7)) + '月</span></div>' +
+        '<div class="grow"><strong>' + esc(task.title) + '</strong><div class="muted small">' +
+        esc(subjectLabel(task.subject)) + ' · ' + task.items.length + ' 詞彙' +
+        (task.lastScore != null ? ' · 得分 ' + task.lastScore : '') + '</div></div><span>›</span></div>';
+    }).join('') : '<p class="muted">呢類暫時冇任務。揀個預設範本開始啦。</p>';
+    $$('[data-task]', root).forEach(function (n) { n.onclick = function () { go('task', { id: n.dataset.task }); }; });
+  }
+  drawTasks('all');
+  $$('#taskPills .pill', root).forEach(function (b) {
+    b.onclick = function () {
+      $$('#taskPills .pill', root).forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); drawTasks(b.dataset.tf);
+    };
+  });
+  var search = $('#homeSearch', root);
+  search.oninput = function () {
+    var q = search.value.trim().toLowerCase(), box = $('#searchResults', root);
+    if (!q) { box.innerHTML = ''; return; }
+    var hits = [];
+    tasks.forEach(function (x) { if (x.title.toLowerCase().indexOf(q) >= 0) hits.push(['任務', x.title, 'task', x.id]); });
+    myBooks().forEach(function (x) { if (x.title.toLowerCase().indexOf(q) >= 0) hits.push(['詞書', x.title, 'book', x.id]); });
+    TPL.ALL.forEach(function (x) { if ((x.title + x.theme).toLowerCase().indexOf(q) >= 0) hits.push(['範本', x.title, 'templates', x.id]); });
+    S.wrong.filter(function (w) { return w.profile === S.activeProfile && w.text.toLowerCase().indexOf(q) >= 0; })
+      .forEach(function (w) { hits.push(['錯題', w.text, 'wrong', w.id]); });
+    box.innerHTML = hits.length ? hits.slice(0, 10).map(function (h) {
+      return '<div class="list-item" data-hit="' + h[2] + '" data-id="' + h[3] + '" style="cursor:pointer">' +
+        '<span class="badge soft noflex">' + h[0] + '</span><div class="grow"><strong>' + esc(h[1]) + '</strong></div><span>›</span></div>';
+    }).join('') : '<p class="muted small">搵唔到「' + esc(search.value) + '」，試下其他字，或者揀預設範本。</p>';
+    $$('[data-hit]', box).forEach(function (n) {
+      n.onclick = function () {
+        if (n.dataset.hit === 'task') go('task', { id: n.dataset.id });
+        else if (n.dataset.hit === 'book') go('book', { id: n.dataset.id });
+        else go(n.dataset.hit);
+      };
+    });
+  };
   var he = $('#homeExport', root);
   if (he) he.onclick = function () { exportBackup(); render(); };
   var hs = $('#homeSnooze', root);
@@ -387,12 +465,19 @@ VIEWS.home = function (root) {
       if (b.dataset.go === 'photo') go('create', { mode: 'photo', capture: true });
       else if (b.dataset.go === 'album') go('create', { mode: 'photo' });
       else if (b.dataset.go === 'text') go('create', { mode: 'text' });
+      else if (b.dataset.go === 'templates') go('templates');
       else go('wrong', { review: true });
     };
   });
-  $$('[data-task]', root).forEach(function (n) { n.onclick = function () { go('task', { id: n.dataset.task }); }; });
-  $$('[data-tool]', root).forEach(function (b) { b.onclick = function () { go(b.dataset.tool === 'plan' ? 'plan' : b.dataset.tool); }; });
+  $$('[data-tool]', root).forEach(function (b) { b.onclick = function () { go(b.dataset.tool); }; });
   var wb = $('#wrongBtn', root); if (wb) wb.onclick = function () { go('wrong'); };
+  var et = $('#emptyTpl', root); if (et) et.onclick = function () { go('templates'); };
+  var gg = $('#guideGo', root);
+  if (gg) gg.onclick = function () { S.settings.guideSeen = true; save(); go('templates'); };
+  var ge = $('#guideElder', root);
+  if (ge) ge.onclick = function () { S.settings.guideSeen = true; S.settings.elder = true; save(); render(); };
+  var gs = $('#guideSkip', root);
+  if (gs) gs.onclick = function () { S.settings.guideSeen = true; save(); render(); };
   if (todayTask) {
     $('#todayPractice', root).onclick = function () { go('practice', { taskId: todayTask.id }); };
     $('#todayDict', root).onclick = function () { go('dictate', { taskId: todayTask.id }); };
@@ -407,6 +492,21 @@ VIEWS.home = function (root) {
       '<button class="btn block" onclick="document.getElementById(\'modalRoot\').innerHTML=\'\'">知道喇</button>');
   };
 };
+function elderHelp() {
+  var m = modal('<h2>🆘 唔識點算？慢慢嚟</h2>' +
+    '<p><strong>幫孫預備默書，只要三步：</strong></p>' +
+    '<p>1. 撳「揀默書範本」，揀孫嘅年級<br>2. 撳一課，睇下啲詞<br>3. 撳「立即開始默書」，App 會讀出嚟，孫寫完你撳啱定錯就得</p>' +
+    '<p>唔識英文、普通話都唔怕，App 會代讀；答案有大字，照字形對就得。</p>' +
+    '<p class="muted">撳錯唔會冇晒資料，隨時撳「返回」返上一步。影相認字要入一次 Key，可叫仔女幫手入，之後唔使再掂設定。</p>' +
+    '<div class="row"><button class="btn ghost" id="ehSpeak">🔊 讀俾我聽</button>' +
+    '<button class="btn" id="ehOk">知道喇</button></div>');
+  $('#ehOk', m).onclick = closeModal;
+  $('#ehSpeak', m).onclick = function () {
+    if (!missingVoiceLangs(['yue']).length) speak('幫孫預備默書，只要三步。第一，揀默書範本。第二，揀一課。第三，撳立即開始默書。', 'yue');
+    else toast('呢部裝置冇廣東話語音，唔會用普通話扮廣東話；請睇大字步驟，或者叫家人幫手開系統粵語語音。');
+  };
+}
+
 
 /* ----- create task (text / photo) ----- */
 VIEWS.create = function (root, p) {
@@ -1930,19 +2030,51 @@ VIEWS.wrong = function (root, p) {
     '按 1／3／7／14／30 日間隔重溫，連續答啱會拉長間隔，唔扣星。</div>';
   if (due.length) html += '<button class="btn block" id="reviewNow">🔁 而家複習到期錯題</button>';
   if (!mine.length) html += '<div class="card" style="text-align:center">' + LAMB_SVG + '<p>錯題本係空嘅，做得好！繼續保持。</p></div>';
-  html += mine.map(function (w) {
+  var causes = {}; mine.forEach(function (w) { causes[w.cause] = 1; });
+  html += '<div class="pills" id="wrongPills"><button class="pill on" data-wf="all">全部</button>' +
+    '<button class="pill" data-wf="zh">中文</button><button class="pill" data-wf="en">英文</button>' +
+    Object.keys(causes).map(function (c) {
+      return '<button class="pill" data-wf="cause:' + esc(c) + '">' + esc(causeLabel(c)) + '</button>';
+    }).join('') + '</div><div id="wrongList"></div>';
+  root.innerHTML = html;
+  bindBack(root);
+  function drawWrong(f) {
+    var list = mine.filter(function (w) {
+      if (f === 'all') return true;
+      if (f === 'zh') return !/^[A-Za-z]/.test(w.text);
+      if (f === 'en') return /^[A-Za-z]/.test(w.text);
+      return w.cause === f.slice(6);
+    });
+    $('#wrongList', root).innerHTML = list.length ? list.map(function (w) {
     var e = enrich(w.text);
     return '<div class="list-item"><div class="grow"><strong style="font-size:1.15rem">' + esc(w.text) + '</strong>' +
       '<div class="muted small">' + readingLine(e) + ' · 錯因：' + esc(causeLabel(w.cause)) +
       ' · 錯過 ' + (w.count || 1) + ' 次 · 下次複習 ' + esc(w.nextReview || '-') + '</div></div>' +
       '<button class="icon-btn" data-wplay="' + esc(w.text) + '" aria-label="播放">🔊</button>' +
       '<button class="icon-btn" data-wdel="' + w.id + '" aria-label="刪除">🗑️</button></div>';
-  }).join('');
-  root.innerHTML = html;
-  bindBack(root);
-  $$('[data-wplay]', root).forEach(function (b) { b.onclick = function () { speakItem(enrich(b.dataset.wplay), 'zh'); }; });
-  $$('[data-wdel]', root).forEach(function (b) {
-    b.onclick = function () { S.wrong = S.wrong.filter(function (w) { return w.id !== b.dataset.wdel; }); save(); render(); };
+    }).join('') : '<p class="muted">呢類暫時冇錯題，做得好！</p>';
+    $$('[data-wplay]', root).forEach(function (b) { b.onclick = function () { speakItem(enrich(b.dataset.wplay), 'zh'); }; });
+    $$('[data-wdel]', root).forEach(function (b) {
+      b.onclick = function () {
+        var removed = S.wrong.filter(function (w) { return w.id === b.dataset.wdel; })[0];
+        confirmBox('刪除錯題？', '刪除「' + removed.text + '」之後可以即刻復原，唔使驚撳錯。', '刪除').then(function (ok) {
+          if (!ok) return;
+          S.wrong = S.wrong.filter(function (w) { return w.id !== b.dataset.wdel; }); save(); render();
+          var m = modal('<h2>已刪除「' + esc(removed.text) + '」</h2><p>撳錯咗？可以復原返。</p>' +
+            '<div class="row"><button class="btn ghost" id="undoNo">唔使喇</button>' +
+            '<button class="btn" id="undoYes">復原</button></div>');
+          $('#undoNo', m).onclick = closeModal;
+          $('#undoYes', m).onclick = function () { S.wrong.push(removed); save(); closeModal(); render(); toast('已復原'); };
+        });
+      };
+    });
+  }
+  drawWrong('all');
+  $$('#wrongPills .pill', root).forEach(function (b) {
+    b.onclick = function () {
+      $$('#wrongPills .pill', root).forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); drawWrong(b.dataset.wf);
+    };
   });
   var rn = $('#reviewNow', root);
   if (rn) rn.onclick = function () {
@@ -2011,15 +2143,186 @@ function downloadFile(name, content, type) {
   setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 800);
 }
 
-/* ----- packs / reading / pair ----- */
-VIEWS.packs = function (root) {
-  root.innerHTML = backBtn() + '<h2>分級詞庫包</h2><p class="muted">常用詞參考包，唔係官方課程詞表。加入前可預覽勾選。</p>' +
-    DATA.PACKS.map(function (pack) {
-      return '<div class="list-item"><div class="grow"><strong>' + esc(pack.name) + '</strong>' +
-        '<div class="muted small">' + esc(pack.grade) + ' · ' + pack.words.length + ' 詞 · ' + esc(pack.kind) + '</div></div>' +
-        '<button class="btn teal small noflex" data-pack="' + pack.id + '">預覽加入</button></div>';
-    }).join('');
+/* ----- preset templates (incl. former graded packs, one taxonomy) ----- */
+function tplItem(w) {
+  var e = Object.assign(enrich(w.text), w);
+  e.id = C.uid('w'); e.selected = true; return e;
+}
+function tplCardHTML(pack) {
+  var stageLabel = pack.stage === 'KS1' ? '第一學習階段 小一至小三' : '第二學習階段 小四至小六';
+  return '<div class="tpl-card ' + pack.subject + '" data-tplcard="' + pack.id + '">' +
+    '<div class="row" style="align-items:flex-start"><div class="grow"><strong style="font-size:1.1rem">' + esc(pack.title) + '</strong>' +
+    '<div class="tpl-tags"><span class="tag">' + esc(subjectLabel(pack.subject)) + '</span>' +
+    '<span class="tag stage">' + esc(stageLabel) + '</span><span class="tag">' + esc(pack.grade) + ' 建議</span>' +
+    '<span class="tag">' + esc(pack.theme) + '</span><span class="tag">' + pack.words.length + ' 詞</span>' +
+    '<span class="tag">' + esc(pack.level) + '</span></div></div>' +
+    (S.settings.mode === 'advanced' ? '<label class="checkrow noflex"><input type="checkbox" data-tplsel="' + pack.id + '" style="width:28px;height:28px"><span class="small">批量揀</span></label>' : '') +
+    '</div>' +
+    '<div class="row" style="margin-top:8px">' +
+    '<button class="btn ghost small" data-tplprev="' + pack.id + '">👀 預覽詞表</button>' +
+    '<button class="btn small" data-tplstart="' + pack.id + '">✏️ 立即開始默書</button></div>' +
+    '<div class="tpl-words" id="tplw-' + pack.id + '">' +
+    pack.words.map(function (w, i) {
+      var strokeNote = w.kind === 'zh' ? (window.STROKES && window.STROKES[w.text[0]] ? ' · 有筆順動畫' : ' · 筆順未收錄，只描寫') : '';
+      return '<div class="tpl-word"><span class="badge soft noflex">' + (i + 1) + '</span>' +
+        '<div class="grow"><strong style="font-size:1.15rem">' + esc(w.text) + '</strong> ' +
+        '<span class="muted small">' + readingLine(w) + (w.meaning ? ' · ' + esc(w.meaning) : '') + strokeNote + '</span>' +
+        (w.example ? '<div class="muted small">' + esc(w.example) + (w.exampleZh ? ' ' + esc(w.exampleZh) : '') + '</div>' : '') + '</div>' +
+        '<button class="icon-btn" data-tplplay="' + pack.id + ':' + i + '" aria-label="播放">🔊</button></div>';
+    }).join('') +
+    '<div class="row" style="margin-top:12px;flex-wrap:wrap">' +
+    '<button class="btn" data-tplstart="' + pack.id + '">✏️ 立即開始默書</button>' +
+    '<button class="btn ghost small" data-tpltask="' + pack.id + '">建立任務（改日期）</button>' +
+    (pack.subject === 'en'
+      ? '<button class="btn teal small" data-tpllearn="' + pack.id + '">四步學習</button>'
+      : '<button class="btn teal small" data-tplpy="' + pack.id + '">拼音練習</button>') +
+    '<button class="btn ghost small" data-tplbook="' + pack.id + '">加入詞書</button></div></div></div>';
+}
+VIEWS.templates = function (root) {
+  var subj = S.settings.tplSubject || 'zh';
+  var grade = S.settings.tplGrade || 'all';
+  var theme = S.settings.tplTheme || 'all';
+  var kind = 'edb';
+  function themesFor(s) {
+    var seen = {};
+    TPL.ALL.filter(function (p) { return p.subject === s; }).forEach(function (p) { seen[p.theme] = 1; });
+    return Object.keys(seen);
+  }
+  root.innerHTML = backBtn() + '<h2>📚 預設默書範本</h2>' +
+    '<p class="muted small">參考教育局《香港小學學習字詞表》學習階段同小學英文課程詞彙表主題編製，' +
+    '原創選詞同例句，<strong>非教育局官方教材，未經官方認可</strong>。官方字詞表：' +
+    '<a href="https://www.edbchinese.hk/lexlist" target="_blank" rel="noopener">edbchinese.hk/lexlist</a>。' +
+    '唔使登入、唔使入 Key 就用到。</p>' +
+    '<div class="seg" id="tplSubj">' +
+    [['zh', '中文'], ['en', '英文'], ['py', '普通話拼音']].map(function (s) {
+      return '<button data-s="' + s[0] + '" class="' + (subj === s[0] ? 'on' : '') + '">' + s[1] + '</button>';
+    }).join('') + '</div>' +
+    '<div class="pills" id="tplGrades"></div>' +
+    '<div class="pills" id="tplThemes"></div>' +
+    '<div class="searchbar"><input type="text" id="tplSearch" placeholder="🔍 搜尋範本或詞彙…" aria-label="搜尋範本"></div>' +
+    '<div id="tplList"></div>' +
+    (S.settings.mode === 'advanced'
+      ? '<div class="row" style="margin-top:14px"><button class="btn teal" id="tplBulk">批量建立所揀範本任務</button></div>' +
+        '<p class="muted small">老師：勾選多課範本，一撳批量派任務；列印同成績喺教師區。</p>' : '') +
+    '<details class="fold"><summary>常用詞參考包（舊分級詞庫包）</summary>' +
+    '<p class="muted small">呢啲係常用詞參考包，唔係按教育局階段編嘅範本，所以分開收喺呢度，唔同上面範本混淆。</p>' +
+    '<div id="packList"></div></details>';
   bindBack(root);
+  function drawPills() {
+    $('#tplGrades', root).innerHTML = [['all', '全部年級'], ['KS1', '小一至小三'], ['KS2', '小四至小六'],
+      ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3'], ['P4', 'P4'], ['P5', 'P5'], ['P6', 'P6']].map(function (g) {
+      return '<button class="pill' + (grade === g[0] ? ' on' : '') + '" data-g="' + g[0] + '">' + g[1] + '</button>';
+    }).join('');
+    $('#tplThemes', root).innerHTML = '<button class="pill' + (theme === 'all' ? ' on' : '') + '" data-th="all">全部主題</button>' +
+      themesFor(subj).map(function (th) {
+        return '<button class="pill' + (theme === th ? ' on' : '') + '" data-th="' + esc(th) + '">' + esc(th) + '</button>';
+      }).join('');
+    $$('#tplGrades .pill', root).forEach(function (b) {
+      b.onclick = function () { grade = b.dataset.g; S.settings.tplGrade = grade; save(); drawPills(); drawList(); };
+    });
+    $$('#tplThemes .pill', root).forEach(function (b) {
+      b.onclick = function () { theme = b.dataset.th; S.settings.tplTheme = theme; save(); drawPills(); drawList(); };
+    });
+  }
+  function filtered() {
+    var q = ($('#tplSearch', root).value || '').trim().toLowerCase();
+    return TPL.ALL.filter(function (p) {
+      if (p.subject !== subj) return false;
+      if (grade === 'KS1' || grade === 'KS2') { if (p.stage !== grade) return false; }
+      else if (grade !== 'all' && p.grade !== grade) return false;
+      if (theme !== 'all' && p.theme !== theme) return false;
+      if (q && (p.title + p.theme + p.words.map(function (w) { return w.text; }).join(' ')).toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+  }
+  function packById(id) { return TPL.ALL.filter(function (p) { return p.id === id; })[0]; }
+  function drawList() {
+    var list = filtered();
+    $('#tplList', root).innerHTML = list.length ? list.map(tplCardHTML).join('')
+      : '<div class="card" style="text-align:center">' + LAMB_SVG + '<p>呢個篩選暫時冇範本。試下揀「全部年級」或者其他主題。</p></div>';
+    bindCards();
+  }
+  function bindCards() {
+    $$('[data-tplprev]', root).forEach(function (b) {
+      b.onclick = function () {
+        var box = $('#tplw-' + b.dataset.tplprev, root);
+        box.classList.toggle('open');
+        b.textContent = box.classList.contains('open') ? '收起詞表' : '👀 預覽詞表';
+      };
+    });
+    $$('[data-tplplay]', root).forEach(function (b) {
+      b.onclick = function () {
+        var parts = b.dataset.tplplay.split(':');
+        var pack = packById(parts[0]);
+        speakItem(pack.words[+parts[1]], pack.subject === 'py' ? 'zh' : pack.subject);
+      };
+    });
+    $$('[data-tplstart]', root).forEach(function (b) {
+      b.onclick = function () {
+        var pack = packById(b.dataset.tplstart);
+        var task = { id: C.uid('task'), profile: S.activeProfile, title: pack.title + ' 默書',
+          subject: pack.subject, date: C.todayStr(), joinReview: true, lastScore: null,
+          items: pack.words.map(tplItem) };
+        S.tasks.push(task); logActivity('create-task', task.title); save();
+        go('dictate', { taskId: task.id });
+      };
+    });
+    $$('[data-tpltask]', root).forEach(function (b) {
+      b.onclick = function () {
+        var pack = packById(b.dataset.tpltask);
+        saveTask({ title: pack.title + ' 默書', subject: pack.subject,
+          date: C.addDays(C.todayStr(), 3), joinReview: true }, pack.words);
+      };
+    });
+    $$('[data-tplbook]', root).forEach(function (b) {
+      b.onclick = function () {
+        var pack = packById(b.dataset.tplbook);
+        var book = { id: C.uid('book'), profile: S.activeProfile, title: pack.title,
+          cover: Math.floor(Math.random() * 6), words: pack.words.map(tplItem) };
+        S.books.push(book); save(); toast('已加入詞書'); go('book', { id: book.id });
+      };
+    });
+    $$('[data-tpllearn]', root).forEach(function (b) {
+      b.onclick = function () {
+        var pack = packById(b.dataset.tpllearn);
+        var fakeBook = { id: '_tpl', title: pack.title, words: pack.words.map(tplItem) };
+        fourStep(root, fakeBook.words, 'en', null, fakeBook);
+      };
+    });
+    $$('[data-tplpy]', root).forEach(function (b) {
+      b.onclick = function () {
+        var pack = packById(b.dataset.tplpy);
+        pinyinQuiz(root, pack.words.map(tplItem), null, null);
+      };
+    });
+  }
+  $$('#tplSubj button', root).forEach(function (b) {
+    b.onclick = function () {
+      subj = b.dataset.s; theme = 'all';
+      S.settings.tplSubject = subj; S.settings.tplTheme = 'all'; save();
+      $$('#tplSubj button', root).forEach(function (x) { x.classList.toggle('on', x === b); });
+      drawPills(); drawList();
+    };
+  });
+  $('#tplSearch', root).oninput = drawList;
+  var bulk = $('#tplBulk', root);
+  if (bulk) bulk.onclick = function () {
+    var ids = $$('[data-tplsel]', root).filter(function (c) { return c.checked; }).map(function (c) { return c.dataset.tplsel; });
+    if (!ids.length) { toast('請先勾選最少一課範本'); return; }
+    ids.forEach(function (id, i) {
+      var pack = packById(id);
+      S.tasks.push({ id: C.uid('task'), profile: S.activeProfile, title: pack.title + ' 默書',
+        subject: pack.subject, date: C.addDays(C.todayStr(), 3 + i), joinReview: true,
+        lastScore: null, items: pack.words.map(tplItem) });
+    });
+    save(); toast('已批量建立 ' + ids.length + ' 個任務'); go('home');
+  };
+  /* former graded packs, folded under the same taxonomy */
+  $('#packList', root).innerHTML = DATA.PACKS.map(function (pack) {
+    return '<div class="list-item"><div class="grow"><strong>' + esc(pack.name) + '</strong>' +
+      '<div class="muted small">' + esc(pack.grade) + ' · ' + pack.words.length + ' 詞 · 常用詞參考包</div></div>' +
+      '<button class="btn teal small noflex" data-pack="' + pack.id + '">預覽加入</button></div>';
+  }).join('');
   $$('[data-pack]', root).forEach(function (b) {
     b.onclick = function () {
       var pack = DATA.PACKS.filter(function (x) { return x.id === b.dataset.pack; })[0];
@@ -2038,7 +2341,7 @@ VIEWS.packs = function (root) {
       $('#pkTask', m).onclick = function () {
         var words = chosen(); if (!words.length) { toast('請揀最少一個詞'); return; }
         closeModal();
-        saveTask({ title: pack.name + ' 默書', subject: pack.subject === 'py' ? 'py' : pack.subject,
+        saveTask({ title: pack.name + ' 默書', subject: pack.subject,
           date: C.addDays(C.todayStr(), 3), joinReview: true }, words);
       };
       $('#pkBook', m).onclick = function () {
@@ -2049,7 +2352,10 @@ VIEWS.packs = function (root) {
       };
     };
   });
+  drawPills(); drawList();
 };
+VIEWS.packs = VIEWS.templates;
+
 VIEWS.reading = function (root) {
   root.innerHTML = backBtn() + '<h2>閱讀查詞</h2>' +
     '<p class="muted">貼一段英文或中文文章，撳唔識嘅字查意思讀音，一鍵加入詞書。查唔到會誠實標示，可手填意思。</p>' +
@@ -2204,15 +2510,35 @@ VIEWS.books = function (root) {
     '<div class="row" style="align-items:center"><h3 style="flex:1">書架</h3>' +
     '<button class="btn small noflex" id="newBook">＋ 新詞書</button></div>';
   if (!books.length) html += '<div class="card" style="text-align:center">' + LAMB_SVG + '<p>書架係空嘅，整第一本詞書啦。</p></div>';
-  html += '<div class="shelf">' + books.map(function (b) {
+  html += '<div class="pills" id="bookPills">' +
+    [['all','全部詞書'],['learning','學習中'],['consolidate','要鞏固'],['mastered','已掌握']].map(function (f,i) {
+      return '<button class="pill' + (i===0?' on':'') + '" data-bf="' + f[0] + '">' + f[1] + '</button>';
+    }).join('') + '</div><div id="bookShelf"></div>';
+  root.innerHTML = html;
+  function bookCat(b) {
+    var lv = b.words.map(function (w) { var m = S.mastery[masteryKey(w.text)]; return m ? m.level : 0; });
+    if (lv.length && lv.every(function (x) { return x >= 3; })) return 'mastered';
+    if (lv.some(function (x) { return x > 0 && x < 3; })) return 'consolidate';
+    return 'learning';
+  }
+  function drawShelf(cat) {
+    var list = books.filter(function (b) { return cat === 'all' || bookCat(b) === cat; });
+    $('#bookShelf', root).innerHTML = list.length ? '<div class="shelf">' + list.map(function (b) {
     var dueCount = b.words.filter(function (w) { var m = S.mastery[masteryKey(w.text)]; return m && m.level > 0 && m.level < 3; }).length;
     return '<div class="book" data-book="' + b.id + '"><div class="cover c' + (b.cover || 0) % 6 + '"><span class="sun"></span>' +
       esc(b.title) + (dueCount ? ' <span class="badge">' + dueCount + '</span>' : '') + '</div>' +
       '<div class="meta"><strong>' + esc(b.title) + '</strong><div class="muted small">' + b.words.length + ' 條' +
       (b.demo ? ' · ' + esc(t('demo')) : '') + '</div></div></div>';
-  }).join('') + '</div>';
-  root.innerHTML = html;
-  $$('[data-book]', root).forEach(function (n) { n.onclick = function () { go('book', { id: n.dataset.book }); }; });
+    }).join('') + '</div>' : '<p class="muted">呢類暫時冇詞書。去預設範本加一本啦。</p>';
+    $$('[data-book]', root).forEach(function (n) { n.onclick = function () { go('book', { id: n.dataset.book }); }; });
+  }
+  drawShelf('all');
+  $$('#bookPills .pill', root).forEach(function (b) {
+    b.onclick = function () {
+      $$('#bookPills .pill', root).forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); drawShelf(b.dataset.bf);
+    };
+  });
   $('#newBook', root).onclick = function () {
     var m = modal('<h2>新詞書</h2><label class="flabel">詞書名</label><input type="text" id="nbTitle" placeholder="例如：Lesson 7 詞彙">' +
       '<label class="flabel">封面顏色</label><div class="seg" id="nbCover">' +
@@ -2331,7 +2657,11 @@ VIEWS.me = function (root) {
       return '<button data-f="' + f[0] + '" class="' + (st.font === f[0] ? 'on' : '') + '">' + f[1] + '</button>';
     }).join('') + '</div>' +
     '<div class="checkrow"><div class="grow"><strong>低刺激模式</strong><div class="muted small">減少動畫</div></div>' +
-    '<label class="toggle"><input type="checkbox" id="lowStim" ' + (st.lowStim ? 'checked' : '') + '><i></i></label></div></div>' +
+    '<label class="toggle"><input type="checkbox" id="lowStim" ' + (st.lowStim ? 'checked' : '') + '><i></i></label></div>' +
+    '<div class="checkrow"><div class="grow"><strong>👵 長者幫孫模式</strong><div class="muted small">首屏只留揀範本、影相、開始默書；特大字大掣，唔使入 Key 用範本</div></div>' +
+    '<label class="toggle"><input type="checkbox" id="elderMode" ' + (st.elder ? 'checked' : '') + '><i></i></label></div>' +
+    '<div class="checkrow"><div class="grow"><strong>廣東話語音提示</strong><div class="muted small">主要步驟有廣東話提示（裝置有啱聲先讀，唔用普通話扮）</div></div>' +
+    '<label class="toggle"><input type="checkbox" id="voiceGuide" ' + (st.voiceGuide ? 'checked' : '') + '><i></i></label></div></div>' +
     '<div class="card"><h3 style="margin-top:0">語音同默書規則</h3>' +
     '<label class="flabel">中文朗讀</label><div class="seg" id="voiceSeg">' +
     [['yue', '粵語'], ['putonghua', '普通話'], ['both', '先普後粵雙讀']].map(function (v) {
@@ -2415,6 +2745,14 @@ VIEWS.me = function (root) {
   segBind('orderSeg', 'o', function (v) { st.order = v; save(); });
   segBind('dictModeSeg', 'd', function (v) { st.dictMode = v; save(); });
   $('#lowStim', root).onchange = function () { st.lowStim = this.checked; save(); applyPrefs(); };
+  $('#elderMode', root).onchange = function () { st.elder = this.checked; save(); applyPrefs(); toast(st.elder ? '長者幫孫模式開咗，返首頁睇下' : '長者模式關咗'); };
+  $('#voiceGuide', root).onchange = function () {
+    st.voiceGuide = this.checked; save();
+    if (st.voiceGuide) {
+      if (!missingVoiceLangs(['yue']).length) speak('廣東話語音提示開咗。', 'yue');
+      else toast('呢部裝置未偵測到廣東話聲，唔會用普通話扮；去語音檢查睇安裝步驟。');
+    }
+  };
   function showVoiceCheck() {
     var box = $('#voiceCheck', root);
     if (!box) return;
