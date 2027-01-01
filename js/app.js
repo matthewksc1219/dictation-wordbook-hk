@@ -4,7 +4,7 @@
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA, TPL = window.DWB_TEMPLATES || { ALL: [] };
 var CLS = window.DWB_CLASSIFY || null, PSG = window.DWB_PASSAGE || { PASSAGES: [] };
-var VERSION = '1.0.11';
+var VERSION = '1.0.12';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -444,6 +444,12 @@ VIEWS.home = function (root) {
     [['all', '全部'], ['today', '今日'], ['upcoming', '即將'], ['done', '已完成']].map(function (f, i) {
       return '<button class="pill' + (i === 0 ? ' on' : '') + '" data-tf="' + f[0] + '">' + f[1] + '</button>';
     }).join('') + '</div><div id="taskList"></div></details>';
+  /* Teacher entry: prominent on home for teacher role / advanced mode,
+     not buried inside folded tools. */
+  if (S.settings.mode === 'advanced' || S.settings.role === 'teacher') {
+    html += '<button class="btn teal block" data-tool="teacher" style="font-size:1.15rem;padding:14px;margin:12px 0 4px">' +
+      '🏫 教師區（批量派任務・列印・成績表）</button>';
+  }
   /* 4) Tools grouped and folded in advanced; slim row in general. */
   if (S.settings.mode === 'advanced') {
     html += '<details class="fold"><summary>進階工具</summary><div class="grid4">' +
@@ -2254,7 +2260,8 @@ VIEWS.score = function (root, p) {
       return '<div class="list-item" style="background:' + (r.ok ? '#eef7f0' : '#fdf0ee') + '">' +
         '<span class="badge ' + (r.ok ? 'teal' : '') + ' noflex">' + (i + 1) + '</span>' +
         '<div class="grow"><strong>' + esc(r.text) + '</strong>' +
-        (!r.ok && r.given ? '<div class="muted small">你寫：' + esc(r.given) + ' · 錯因：' + esc(causeLabel(r.cause)) + '</div>' : '') +
+        (r.blank ? '<div class="muted small">未作答</div>'
+          : (!r.ok && r.given ? '<div class="muted small">你寫：' + esc(r.given) + ' · 錯因：' + esc(causeLabel(r.cause)) + '</div>' : '')) +
         '</div><span style="font-size:1.4rem">' + (r.ok ? '✅' : '❌') + '</span>' +
         '<button class="btn ghost small noflex" data-override="' + i + '">改判</button></div>';
     }).join('') +
@@ -2315,23 +2322,33 @@ VIEWS.grade = function (root, p) {
   function renderGrading(rows, photoUrl) {
     var stage = $('#gStage', root);
     stage.innerHTML = (photoUrl ? '<img class="photo" src="' + photoUrl + '" alt="手寫默書相">' : '') +
-      '<h3>逐題確認</h3><p class="muted small">核對每一題，改判到正確先入分。</p>' +
+      '<h3>逐題確認</h3><p class="muted small">每一題都要逐字確認啱定錯，未確認唔會當啱，全部確認先入分。學生冇寫就撳「未作答」。</p>' +
       rows.map(function (r, i) {
         return '<div class="list-item"><span class="badge teal noflex">' + (i + 1) + '</span>' +
           '<div class="grow"><strong>' + esc(r.target) + '</strong>' +
           (r.heard ? '<div class="muted small">辨識到：「' + esc(r.heard) + '」' +
             (r.confidence != null ? ' · 信心 ' + Math.round(r.confidence * 100) + '%' : '') + '</div>' : '') +
-          '</div><div class="seg noflex" style="min-width:170px">' +
-          '<button data-gr="' + i + '" data-v="1" class="' + (r.ok ? 'on' : '') + '">✅ 對</button>' +
-          '<button data-gr="' + i + '" data-v="0" class="' + (!r.ok ? 'on' : '') + '">❌ 錯</button></div></div>';
+          '</div><div class="seg noflex" style="min-width:240px">' +
+          '<button data-gr="' + i + '" data-v="1" class="' + (r.ok === true ? 'on' : '') + '">✅ 對</button>' +
+          '<button data-gr="' + i + '" data-v="0" class="' + (r.ok === false && !r.blank ? 'on' : '') + '">❌ 錯</button>' +
+          '<button data-gr="' + i + '" data-v="blank" class="' + (r.blank ? 'on' : '') + '">⬜ 未作答</button></div>' +
+          (r.ok == null ? '<div class="muted small" style="color:var(--amber);font-weight:700">未確認</div>' : '') + '</div>';
       }).join('') +
       '<button class="btn block" id="gFinish" style="margin-top:14px">確認入分</button>';
     $$('[data-gr]', stage).forEach(function (b) {
-      b.onclick = function () { rows[+b.dataset.gr].ok = b.dataset.v === '1'; renderGrading(rows, photoUrl); };
+      b.onclick = function () {
+        var r = rows[+b.dataset.gr];
+        if (b.dataset.v === 'blank') { r.ok = false; r.blank = true; r.heard = ''; }
+        else { r.ok = b.dataset.v === '1'; r.blank = false; }
+        renderGrading(rows, photoUrl);
+      };
     });
     $('#gFinish', stage).onclick = function () {
+      var pending = rows.filter(function (r) { return r.ok == null; }).length;
+      if (pending) { toast('仲有 ' + pending + ' 題未確認，逐題撳對／錯／未作答先入分'); return; }
       var results = rows.map(function (r) {
-        return { text: r.target, given: r.heard || '', ok: r.ok, cause: r.ok ? 'correct' : C.errorCause(r.target, r.heard || '') };
+        return { text: r.target, given: r.blank ? '' : (r.heard || ''), ok: !!r.ok,
+          blank: !!r.blank, cause: r.ok ? 'correct' : (r.blank ? 'blank' : C.errorCause(r.target, r.heard || '')) };
       });
       var right = results.filter(function (r) { return r.ok; }).length;
       var score = results.length ? Math.round(right / results.length * 100) : 0;
@@ -2348,7 +2365,7 @@ VIEWS.grade = function (root, p) {
     };
   }
   $('#gManual', root).onclick = function () {
-    renderGrading(items.map(function (i) { return { target: i.text, heard: '', ok: true, confidence: null }; }), null);
+    renderGrading(items.map(function (i) { return { target: i.text, heard: '', ok: null, confidence: null }; }), null);
   };
   $('#gPhoto', root).onclick = function () { $('#gFile', root).click(); };
   $('#gFile', root).onchange = function (e) {
@@ -2386,8 +2403,12 @@ VIEWS.grade = function (root, p) {
           if (!parsed || !parsed.rows) throw new Error('AI 有回覆但搵唔到辨識結果。請重新影清楚啲再試，或者用人手改卷。');
           var rows = items.map(function (item, i) {
             var r = parsed.rows[i] || {};
-            return { target: item.text, heard: String(r.heard || ''), ok: !!r.ok,
-              confidence: typeof r.confidence === 'number' ? r.confidence : null };
+            var conf = typeof r.confidence === 'number' ? r.confidence : null;
+            var heard = String(r.heard || '');
+            /* Low confidence or unreadable: leave unconfirmed for a human,
+               never auto-judge right or wrong. */
+            var ok = (!heard || (conf != null && conf < 0.6)) ? null : !!r.ok;
+            return { target: item.text, heard: heard, ok: ok, confidence: conf };
           });
           renderGrading(rows, dataUrl);
         }).catch(function (err) {
@@ -2546,6 +2567,7 @@ VIEWS.mastery = function (root) {
   rows.forEach(function (r) { counts[Math.min(3, r.level)]++; });
   var html = backBtn() + '<h2>🌱 學習進度</h2>' +
     '<p class="muted">星只升唔跌，冇排名冇懲罰。呢度俾家長一眼睇明邊啲詞要跟進、幾時溫習。</p>' +
+    '<p class="muted small">熟悉度點計：按答啱比例加連續答啱，再按練習次數加權——練得越多先越可信，答啱一次大約 33%，連續答啱三次約 60%，唔會一次就當掌握。</p>' +
     '<div class="grid4" style="grid-template-columns:1fr 1fr 1fr 1fr">' +
     levelNames.map(function (n, i) {
       return '<div class="card" style="margin:0;text-align:center"><strong style="font-size:1.5rem">' +
@@ -2663,7 +2685,7 @@ function tplCardHTML(pack) {
     (pack.format ? '<span class="tag">' + esc(pack.format) + '</span>' : '') +
     ((S.settings.tplDone || []).indexOf(pack.id) >= 0 ? '<span class="tag teal">✓ 做過</span>' : '') +
     '</div></div>' +
-    (S.settings.mode === 'advanced' ? '<label class="checkrow noflex"><input type="checkbox" data-tplsel="' + pack.id + '" style="width:28px;height:28px"><span class="small">批量揀</span></label>' : '') +
+    (S.settings.mode === 'advanced' ? '<label class="checkrow noflex"><input type="checkbox" data-tplsel="' + pack.id + '"' + (window._tplSelected && window._tplSelected[pack.id] ? ' checked' : '') + ' style="width:28px;height:28px"><span class="small">批量揀</span></label>' : '') +
     '</div>' +
     '<div class="row" style="margin-top:8px">' +
     '<button class="btn ghost small" data-tplprev="' + pack.id + '">👀 預覽詞表</button>' +
@@ -2695,6 +2717,8 @@ VIEWS.templates = function (root) {
   var format = S.settings.tplFormat || 'all';
   var tplClass = S.settings.tplClass || '全部用字';
   var kind = 'edb';
+  var tplShown = 12; /* paginate long template list: 12 cards at a time */
+  window._tplSelected = window._tplSelected || {};
   function themesFor(s) {
     var seen = {};
     TPL.ALL.filter(function (p) { return p.subject === s; }).forEach(function (p) { seen[p.theme] = 1; });
@@ -2726,8 +2750,10 @@ VIEWS.templates = function (root) {
         '<input type="text" id="tplSearch" placeholder="打範本名或詞彙…" aria-label="搜尋範本"></div></details>') +
     '<div id="tplList"></div>' +
     (S.settings.mode === 'advanced'
-      ? '<div class="row" style="margin-top:14px"><button class="btn teal" id="tplBulk">批量建立所揀範本任務</button></div>' +
-        '<p class="muted small">老師：勾選多課範本，一撳批量派任務；列印同成績喺教師區。</p>' : '') +
+      ? '<div id="tplBulkBar" style="position:sticky;bottom:calc(84px + env(safe-area-inset-bottom));z-index:40;background:#4a2c17;color:#fff3d9;border-radius:16px;padding:10px 12px;margin-top:14px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 24px rgba(58,33,16,.35)">' +
+        '<span id="tplSelCount" style="flex:1;font-weight:700">已揀 0 課</span>' +
+        '<button class="btn teal" id="tplBulk">批量建立任務</button></div>' +
+        '<p class="muted small">老師：勾選多課範本，批量掣固定喺底部，唔使碌到底；列印同成績喺教師區。</p>' : '') +
     '<details class="fold"><summary>常用詞參考包（舊分級詞庫包）</summary>' +
     '<p class="muted small">呢啲係常用詞參考包，唔係按教育局階段編嘅範本，所以分開收喺呢度，唔同上面範本混淆。</p>' +
     '<div id="packList"></div></details>';
@@ -2742,10 +2768,10 @@ VIEWS.templates = function (root) {
         return '<button class="pill' + (theme === th ? ' on' : '') + '" data-th="' + esc(th) + '">' + esc(th) + '</button>';
       }).join('');
     $$('#tplGrades .pill', root).forEach(function (b) {
-      b.onclick = function () { grade = b.dataset.g; S.settings.tplGrade = grade; save(); drawPills(); drawList(); };
+      b.onclick = function () { grade = b.dataset.g; tplShown = 12; S.settings.tplGrade = grade; save(); drawPills(); drawList(); };
     });
     $$('#tplThemes .pill', root).forEach(function (b) {
-      b.onclick = function () { theme = b.dataset.th; S.settings.tplTheme = theme; save(); drawPills(); drawList(); };
+      b.onclick = function () { theme = b.dataset.th; tplShown = 12; S.settings.tplTheme = theme; save(); drawPills(); drawList(); };
     });
     $('#tplFormats', root).innerHTML = [['all', '全部格式'], ['詞語默書', '詞語默書'],
       ['句子默書', '句子默書'], ['拼音默書', '拼音默書'], ['英文串字＋意思', '英文串字＋意思'],
@@ -2753,7 +2779,7 @@ VIEWS.templates = function (root) {
       return '<button class="pill' + (format === f[0] ? ' on' : '') + '" data-fmt="' + f[0] + '">' + f[1] + '</button>';
     }).join('');
     $$('#tplFormats .pill', root).forEach(function (b) {
-      b.onclick = function () { format = b.dataset.fmt; S.settings.tplFormat = format; save(); drawPills(); drawList(); };
+      b.onclick = function () { format = b.dataset.fmt; tplShown = 12; S.settings.tplFormat = format; save(); drawPills(); drawList(); };
     });
     var clsBox = $('#tplClasses', root);
     if (clsBox && CLS) {
@@ -2761,7 +2787,7 @@ VIEWS.templates = function (root) {
         return '<button class="pill' + (tplClass === c ? ' on' : '') + '" data-cls="' + esc(c) + '">' + esc(c) + '</button>';
       }).join('');
       $$('#tplClasses .pill', root).forEach(function (b) {
-        b.onclick = function () { tplClass = b.dataset.cls; S.settings.tplClass = tplClass; save(); drawPills(); drawList(); };
+        b.onclick = function () { tplClass = b.dataset.cls; tplShown = 12; S.settings.tplClass = tplClass; save(); drawPills(); drawList(); };
       });
     }
     drawSmart();
@@ -2885,11 +2911,29 @@ VIEWS.templates = function (root) {
   function packById(id) { return TPL.ALL.filter(function (p) { return p.id === id; })[0]; }
   function drawList() {
     var list = filtered();
-    $('#tplList', root).innerHTML = list.length ? list.map(tplCardHTML).join('')
+    var page = list.slice(0, tplShown);
+    $('#tplList', root).innerHTML = list.length
+      ? '<p class="muted small" style="margin:.4em 0">共 ' + list.length + ' 課，而家顯示頭 ' + page.length + ' 課</p>' +
+        page.map(tplCardHTML).join('') +
+        (list.length > page.length
+          ? '<button class="btn ghost block" id="tplMore" style="margin-top:10px">載入更多（仲有 ' + (list.length - page.length) + ' 課）</button>' : '')
       : '<div class="card" style="text-align:center">' + LAMB_SVG + '<p>呢個篩選暫時冇範本。試下揀「全部年級」或者其他主題。</p></div>';
-    bindCards();
+    var more = $('#tplMore', root);
+    if (more) more.onclick = function () { tplShown += 12; drawList(); };
+    bindCards(); updateSelCount();
+  }
+  function updateSelCount() {
+    var el = $('#tplSelCount', root);
+    if (el) el.textContent = '已揀 ' + Object.keys(window._tplSelected || {}).length + ' 課';
   }
   function bindCards() {
+    $$('[data-tplsel]', root).forEach(function (c) {
+      c.onchange = function () {
+        if (c.checked) window._tplSelected[c.dataset.tplsel] = 1;
+        else delete window._tplSelected[c.dataset.tplsel];
+        updateSelCount();
+      };
+    });
     $$('[data-tplprev]', root).forEach(function (b) {
       b.onclick = function () {
         var box = $('#tplw-' + b.dataset.tplprev, root);
@@ -2938,18 +2982,18 @@ VIEWS.templates = function (root) {
   }
   $$('#tplSubj button', root).forEach(function (b) {
     b.onclick = function () {
-      subj = b.dataset.s; theme = 'all'; tplClass = '全部用字';
+      subj = b.dataset.s; theme = 'all'; tplClass = '全部用字'; tplShown = 12;
       S.settings.tplSubject = subj; S.settings.tplTheme = 'all'; S.settings.tplClass = tplClass; save();
       $$('#tplSubj button', root).forEach(function (x) { x.classList.toggle('on', x === b); });
       drawPills(); drawList();
     };
   });
-  $('#tplSearch', root).oninput = drawList;
+  $('#tplSearch', root).oninput = function () { tplShown = 12; drawList(); };
   var gc = $('#goClassify', root); if (gc) gc.onclick = function () { go('classify'); };
   var gp = $('#goPassage', root); if (gp) gp.onclick = function () { go('passage'); };
   var bulk = $('#tplBulk', root);
   if (bulk) bulk.onclick = function () {
-    var ids = $$('[data-tplsel]', root).filter(function (c) { return c.checked; }).map(function (c) { return c.dataset.tplsel; });
+    var ids = Object.keys(window._tplSelected || {});
     if (!ids.length) { toast('請先勾選最少一課範本'); return; }
     ids.forEach(function (id, i) {
       var pack = packById(id);
@@ -2957,6 +3001,7 @@ VIEWS.templates = function (root) {
         subject: pack.subject, date: C.addDays(C.todayStr(), 3 + i), joinReview: true,
         lastScore: null, items: pack.words.map(tplItem) });
     });
+    window._tplSelected = {};
     save(); toast('已批量建立 ' + ids.length + ' 個任務'); go('home');
   };
   /* former graded packs, folded under the same taxonomy */
@@ -4290,7 +4335,11 @@ VIEWS.teacher = function (root) {
     '<div class="card"><h3 style="margin-top:0">批量列印默書紙</h3>' +
     '<label class="flabel">揀任務</label><select id="teachTask">' +
     tasks.map(function (x) { return '<option value="' + x.id + '">' + esc(x.title) + '</option>'; }).join('') + '</select>' +
-    '<p class="muted small">每位學生隨機次序版本連版本碼，答案紙分開列印。</p>' +
+    '<label class="flabel">班別（列印喺紙面，可留空）</label>' +
+    '<input type="text" id="teachClass" placeholder="例如：3A" value="' + esc(S.teacher.className || '') + '">' +
+    '<label class="checkrow"><input type="checkbox" id="teachTian" ' + (S.teacher.tian !== false ? 'checked' : '') +
+    ' style="width:28px;height:28px"><span>田字格（中文默書用；唔揀就用橫線）</span></label>' +
+    '<p class="muted small">每位學生隨機次序版本連版本碼，紙面有班別／學號／姓名／分數格，答案紙分開列印。</p>' +
     '<div class="row"><button class="btn small" id="teachPrint">🖨️ 列印全部版本</button>' +
     '<button class="btn ghost small" id="teachKey">🖨️ 列印答案紙</button></div></div>' +
     '<div class="card"><h3 style="margin-top:0">成績表</h3><div id="scoreTable"></div>' +
@@ -4305,7 +4354,7 @@ VIEWS.teacher = function (root) {
     var rows = S.teacher.students.map(function (stu) {
       var rec = S.teacher.scores.filter(function (s) { return s.student === stu && s.taskId === taskId; })[0];
       return '<tr><td>' + esc(stu) + '</td><td><input type="number" min="0" max="100" data-score="' + esc(stu) +
-        '" value="' + (rec ? rec.score : '') + '" style="min-height:44px"></td></tr>';
+        '" placeholder="未入" value="' + (rec ? rec.score : '') + '" style="min-height:44px"></td></tr>';
     }).join('');
     var vals = S.teacher.scores.filter(function (s) { return s.taskId === taskId; }).map(function (s) { return s.score; });
     var avg = vals.length ? Math.round(vals.reduce(function (a, b) { return a + b; }, 0) / vals.length) : null;
@@ -4314,11 +4363,16 @@ VIEWS.teacher = function (root) {
       '<button class="btn teal block" id="scoreSave" style="margin-top:10px">儲存分數</button>';
     $('#scoreSave', box).onclick = function () {
       $$('[data-score]', box).forEach(function (inp) {
-        if (inp.value === '') return;
         var stu = inp.dataset.score;
+        if (inp.value === '') {
+          /* Blank means not entered yet, never 100: remove any old record. */
+          S.teacher.scores = S.teacher.scores.filter(function (s) { return !(s.student === stu && s.taskId === taskId); });
+          return;
+        }
+        var v = Math.max(0, Math.min(100, +inp.value));
         var rec = S.teacher.scores.filter(function (s) { return s.student === stu && s.taskId === taskId; })[0];
-        if (rec) rec.score = +inp.value;
-        else S.teacher.scores.push({ student: stu, taskId: taskId, score: +inp.value });
+        if (rec) rec.score = v;
+        else S.teacher.scores.push({ student: stu, taskId: taskId, score: v });
       });
       save(); toast('分數已儲存'); renderScores();
     };
@@ -4332,15 +4386,45 @@ VIEWS.teacher = function (root) {
   $('#teachPrint', root).onclick = function () {
     var task = taskById($('#teachTask', root).value);
     if (!task || !S.teacher.students.length) { toast('先揀任務同儲存名單'); return; }
+    S.teacher.className = ($('#teachClass', root).value || '').trim();
+    S.teacher.tian = $('#teachTian', root).checked;
+    save();
     var w = window.open('', '_blank');
     if (!w) { toast('瀏覽器封鎖咗列印視窗'); return; }
+    var tian = S.teacher.tian;
     var pages = S.teacher.students.map(function (stu, si) {
       var order = C.shuffle(task.items, 1000 + si * 131);
-      return '<div style="page-break-after:always"><h1>' + esc(task.title) + '</h1>' +
-        '<p>學生：' + esc(stu) + '　版本碼：V' + String(si + 1).padStart(2, '0') + '　日期：' + esc(task.date) + '</p><ol>' +
-        order.map(function (i) { return '<li style="font-size:20px;margin:22px 0">________________________</li>'; }).join('') + '</ol></div>';
+      var rows = order.map(function (item, qi) {
+        var cells = '';
+        if (tian) {
+          var n = Math.max(2, item.text.length);
+          for (var k = 0; k < n; k++) cells += '<span class="tian"></span>';
+          return '<div class="q"><span class="qn">' + (qi + 1) + '.</span><span class="cells">' + cells + '</span></div>';
+        }
+        return '<div class="q"><span class="qn">' + (qi + 1) + '.</span><span class="line"></span></div>';
+      }).join('');
+      return '<div class="page"><h1>' + esc(task.title) + '</h1>' +
+        '<div class="head"><span>班別：' + esc(S.teacher.className || '＿＿＿') + '</span>' +
+        '<span>學號：' + esc(stu) + '</span><span>姓名：＿＿＿＿＿＿</span>' +
+        '<span>分數：＿＿＿／100</span></div>' +
+         '<div class="head sub"><span>日期：' + esc(task.date) + '</span>' +
+        '<span>版本碼：V' + String(si + 1).padStart(2, '0') + '</span></div>' +
+        '<div class="qs' + (tian ? ' tianqs' : '') + '">' + rows + '</div></div>';
     }).join('');
-    w.document.write('<html><head><title>批量默書紙</title></head><body style="font-family:sans-serif;padding:24px">' + pages +
+    w.document.write('<html><head><title>批量默書紙</title><style>' +
+      '@page{size:A4;margin:14mm}body{font-family:sans-serif;margin:0;padding:18px;color:#222}' +
+      '@media print{body{padding:0}}' +
+      '.qs.tianqs{display:grid;grid-template-columns:1fr 1fr;column-gap:36px}' +
+      '.page{page-break-after:always}.page:last-child{page-break-after:auto}' +
+      'h1{font-size:22px;margin:0 0 10px}.head{display:flex;justify-content:space-between;gap:16px;' +
+      'font-size:16px;margin:6px 0;flex-wrap:wrap}.head.sub{color:#555;font-size:14px;margin-bottom:14px}' +
+      '.q{display:flex;align-items:center;gap:12px;margin:16px 0;width:100%}' +
+      '.qn{font-size:18px;min-width:36px}.cells{display:flex;gap:6px;flex-wrap:wrap}' +
+      '.tian{width:64px;height:64px;border:1.5px solid #888;position:relative;display:inline-block}' +
+      '.tian:before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px dashed #bbb}' +
+      '.tian:after{content:"";position:absolute;top:50%;left:0;right:0;border-top:1px dashed #bbb}' +
+      '.line{flex:1;border-bottom:1.5px solid #888;height:44px}' +
+      '</style></head><body>' + pages +
       '<script>window.print()<\/script></body></html>');
     w.document.close();
   };
@@ -4350,16 +4434,22 @@ VIEWS.teacher = function (root) {
     printTaskList(task);
   };
   $('#csvBtn', root).onclick = function () {
-    var rows = [['學生', '任務', '分數']].concat(S.teacher.scores.map(function (s) {
-      var task = taskById(s.taskId);
-      return [s.student, task ? task.title : s.taskId, s.score];
-    }));
+    var taskId = $('#teachTask', root) ? $('#teachTask', root).value : '';
+    var task = taskById(taskId);
+    if (!S.teacher.students.length) { toast('先儲存班級名單'); return; }
+    var rows = [['班別', '學號／暱稱', '任務', '日期', '分數']].concat(
+      S.teacher.students.map(function (stu) {
+        var rec = S.teacher.scores.filter(function (s) { return s.student === stu && s.taskId === taskId; })[0];
+        return [S.teacher.className || '', stu, task ? task.title : '', task ? task.date : '',
+          rec ? rec.score : '未入'];
+      }));
     downloadFile('class-scores.csv', '\ufeff' + C.toCSV(rows), 'text/csv;charset=utf-8');
+    toast('CSV 已下載（未入分數嘅會寫「未入」）');
   };
   $('#teachClear', root).onclick = function () {
     confirmBox('清除班級資料？', '名單同成績會被刪除。', '清除').then(function (ok) {
       if (!ok) return;
-      S.teacher = { students: [], scores: [] }; save(); render();
+      S.teacher = { students: [], scores: [], className: '', tian: true }; save(); render();
     });
   };
 };

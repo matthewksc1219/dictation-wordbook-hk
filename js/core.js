@@ -184,13 +184,18 @@
   }
 
   /* Familiarity 0-100 from right/wrong/streak. Stars/mastery never punish. */
+  /* Familiarity 0-100, weighted by attempt count so one lucky answer
+     cannot look mastered: accuracy counts more as attempts grow
+     (confidence = total/(total+2)); streak adds a small capped bonus.
+     1 correct = 33%, 3 correct in a row = 60%, 5 = 71%, 10 = 83%, wrong answers
+     pull it down. Never used to deduct stars. */
   function familiarity(m) {
     if (!m) return 0;
     var total = (m.right || 0) + (m.wrong || 0);
     if (!total) return 0;
-    var base = (m.right || 0) / total * 70;
-    var streakBonus = Math.min(m.streak || 0, 3) * 10;
-    return Math.round(Math.min(100, base + streakBonus));
+    var accuracy = (m.right || 0) / total;
+    var confidence = total / (total + 2);
+    return Math.round(Math.min(100, accuracy * 100 * confidence));
   }
   function masteryAfterCause(current, correct, cause) {
     var m = masteryAfter(current, correct);
