@@ -1,11 +1,11 @@
-/* Service worker v1.0.6: network-first for the app shell so a new deploy is
+/* Service worker v1.0.7: network-first for the app shell so a new deploy is
    seen on the next refresh; cache is only an offline fallback.
    (Old versions were cache-first with ignoreSearch, which trapped users on
    stale builds even with ?v= parameters.) */
-var CACHE = 'dwbhk-v1.0.6';
+var CACHE = 'dwbhk-v1.0.7';
 var ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'version.json', 'icon.svg',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
-  'js/core.js', 'js/data.js', 'js/templates.js', 'js/strokes.js', 'js/app.js',
+  'js/core.js', 'js/data.js', 'js/templates.js', 'js/classify.js', 'js/passage.js', 'js/strokes.js', 'js/app.js',
   'vendor/qrcode.js', 'vendor/jsQR.js'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
