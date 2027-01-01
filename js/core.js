@@ -170,7 +170,104 @@
     });
     return out;
   }
+
+  /* Familiarity 0-100 from right/wrong/streak. Stars/mastery never punish. */
+  function familiarity(m) {
+    if (!m) return 0;
+    var total = (m.right || 0) + (m.wrong || 0);
+    if (!total) return 0;
+    var base = (m.right || 0) / total * 70;
+    var streakBonus = Math.min(m.streak || 0, 3) * 10;
+    return Math.round(Math.min(100, base + streakBonus));
+  }
+  function masteryAfterCause(current, correct, cause) {
+    var m = masteryAfter(current, correct);
+    m.causes = (current && current.causes) ? Object.assign({}, current.causes) : {};
+    if (!correct && cause && cause !== 'correct') {
+      m.causes[cause] = (m.causes[cause] || 0) + 1;
+      m.lastCause = cause;
+    }
+    if (current && current.nextReview) m.nextReview = current.nextReview;
+    if (current && current.last) m.last = current.last;
+    return m;
+  }
+  /* Aggregate error causes from wrong-book entries (weighted by count). */
+  function causeStats(wrongList) {
+    var out = {};
+    (wrongList || []).forEach(function (w) {
+      if (!w.cause) return;
+      out[w.cause] = (out[w.cause] || 0) + (w.count || 1);
+    });
+    return Object.keys(out).map(function (k) { return { cause: k, count: out[k] }; })
+      .sort(function (a, b) { return b.count - a.count; });
+  }
+  /* Targeted practice order: due first, then most-wrong, then lowest familiarity. */
+  function targetedWords(mastery, wrongList, profile, today, limit) {
+    var seen = {}, rows = [];
+    (wrongList || []).forEach(function (w) {
+      if (profile && w.profile !== profile) return;
+      var key = String(w.text).toLowerCase();
+      if (seen[key]) return; seen[key] = 1;
+      var m = mastery ? mastery[profile + '|' + key] : null;
+      rows.push({ text: w.text, due: !!(w.nextReview && w.nextReview <= today),
+        wrongCount: w.count || 1, cause: w.cause || '', fam: familiarity(m) });
+    });
+    Object.keys(mastery || {}).forEach(function (k) {
+      if (profile && k.indexOf(profile + '|') !== 0) return;
+      var text = k.split('|')[1];
+      if (seen[text]) return;
+      var m = mastery[k];
+      if (m.level >= 3) return;
+      if (!(m.nextReview && m.nextReview <= today) && !(m.wrong > 0)) return;
+      seen[text] = 1;
+      rows.push({ text: text, due: !!(m.nextReview && m.nextReview <= today),
+        wrongCount: m.wrong || 0, cause: m.lastCause || '', fam: familiarity(m) });
+    });
+    rows.sort(function (a, b) {
+      if (a.due !== b.due) return a.due ? -1 : 1;
+      if (b.wrongCount !== a.wrongCount) return b.wrongCount - a.wrongCount;
+      return a.fam - b.fam;
+    });
+    return limit ? rows.slice(0, limit) : rows;
+  }
+  /* Parent weekly report figures (pure; rendering/PDF in app). */
+  function weeklyReport(state, profile, today) {
+    var from = addDays(today, -6);
+    var acts = (state.activity || []).filter(function (a) {
+      return a.profile === profile && a.date >= from && a.date <= today;
+    });
+    var days = {};
+    acts.forEach(function (a) { days[a.date] = 1; });
+    var keys = Object.keys(state.mastery || {}).filter(function (k) {
+      return k.indexOf(profile + '|') === 0;
+    });
+    var mastered = keys.filter(function (k) { return state.mastery[k].level >= 3; }).length;
+    var learning = keys.filter(function (k) { return state.mastery[k].level < 3; }).length;
+    var wrongMine = (state.wrong || []).filter(function (w) { return w.profile === profile; });
+    var topWrong = wrongMine.slice().sort(function (a, b) { return (b.count || 1) - (a.count || 1); })
+      .slice(0, 8).map(function (w) { return { text: w.text, count: w.count || 1, cause: w.cause || '' }; });
+    var due = targetedWords(state.mastery, state.wrong, profile, today)
+      .filter(function (r) { return r.due; }).length;
+    return {
+      from: from, to: today, practiceDays: Object.keys(days).length,
+      activities: acts.length,
+      dictations: acts.filter(function (a) { return a.kind === 'dictation'; }).length,
+      practices: acts.filter(function (a) { return a.kind === 'practice'; }).length,
+      learned: keys.length, mastered: mastered, learning: learning,
+      stars: state.stars || 0, topWrong: topWrong,
+      causes: causeStats(wrongMine), dueCount: due
+    };
+  }
+  /* Sentence answer check: punctuation optional unless strict. */
+  function checkSentence(target, given, strictPunct) {
+    if (strictPunct) return String(target||'').trim().toLowerCase().replace(/\s+/g,' ') === String(given||'').trim().toLowerCase().replace(/\s+/g,' ');
+    var strip = function (s) { return normAnswer(s).replace(/[。！？.!?,，、；;：:「」『』"']/g, '').replace(/\s+/g, ''); };
+    return strip(target) === strip(given);
+  }
   return {
+    familiarity: familiarity, masteryAfterCause: masteryAfterCause,
+    causeStats: causeStats, targetedWords: targetedWords,
+    weeklyReport: weeklyReport, checkSentence: checkSentence,
     uid: uid, todayStr: todayStr, addDays: addDays, diffDays: diffDays,
     backupStatus: backupStatus, imageQualityVerdict: imageQualityVerdict,
     estimateSkewAngle: estimateSkewAngle, mergeProofItems: mergeProofItems,
