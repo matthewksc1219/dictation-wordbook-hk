@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA;
-var VERSION = '1.0.2';
+var VERSION = '1.0.3';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -283,9 +283,11 @@ VIEWS.home = function (root) {
   var todayTask = tasks.filter(function (x) { return x.date === today; })[0] || tasks.filter(function (x) { return x.date > today; })[0] || tasks[0];
   var due = dueReviewWords();
   var html = '<h2>' + esc(greeting()) + '，' + esc(t('ready')) + '</h2>' +
-    '<div class="card warm" style="padding:12px 16px"><div class="row" style="align-items:center">' +
-    '<div class="noflex">' + LAMB_SVG + '</div><div><strong>公開 WebApp 版</strong> · ' + esc(t('privacyShort')) +
-    '<div class="muted small">' + esc(t('firstNet')) + ' <button class="btn ghost small" id="installBtn" style="min-height:40px">加入主畫面</button></div></div></div></div>' +
+    '<div class="card warm" style="padding:10px 14px;margin:8px 0"><div class="row" style="align-items:center;gap:10px">' +
+    '<div class="noflex">' + LAMB_SVG.replace('width:64px;height:64px', 'width:42px;height:42px') + '</div>' +
+    '<div class="small"><strong>公開 WebApp 版</strong> · ' + esc(t('privacyShort')) +
+    '<div class="muted small">' + esc(t('firstNet')) + '</div></div>' +
+    '<button class="btn ghost small noflex" id="installBtn" style="min-height:42px;padding:6px 14px">加入主畫面</button></div></div>' +
     '<h3>' + esc(t('create')) + '</h3><div class="grid4">' +
     '<div class="entry" data-go="photo"><span class="ic">📷</span>' + esc(t('photo')) + '</div>' +
     '<div class="entry" data-go="album"><span class="ic">🖼️</span>' + esc(t('album')) + '</div>' +
@@ -2096,6 +2098,8 @@ VIEWS.me = function (root) {
     '唔上傳、冇雲端同步；換機或清瀏覽器資料會冇咗，要匯出備份。影相 OCR／改手寫只會喺你逐次同意後，' +
     '將相傳去你自己設定嘅 AI 供應商；唔同意就唔傳。首次開啟需要網絡，之後基本版面離線可用（唔係 100% 離線：AI 功能要網絡）。</p>' +
     '<p class="muted small">版本 v' + VERSION + ' · 筆順資料收錄 190 個常用字（Make Me a Hanzi，Arphic 授權）· QR 函式庫 MIT／Apache-2.0</p>' +
+    '<div class="row" style="margin-top:10px"><button class="btn teal small" id="checkUpdate">🔄 檢查／強制更新</button></div>' +
+    '<p class="muted small">睇唔到新版就撳上面：只清程式快取再重新載入，唔會刪你嘅詞書、進度同 AI Key。唔好清網站資料，嗰樣會整走本機記錄同 Key。</p>' +
     '<div class="row"><button class="btn ghost small" id="delDemo">刪除示範資料</button>' +
     '<button class="btn danger small" id="clearAll">清除全部資料</button></div></div>';
   root.innerHTML = html;
@@ -2210,6 +2214,7 @@ VIEWS.me = function (root) {
   };
   $('#scanQR', root).onclick = function () { scanQRModal(importShareCode); };
   var gt = $('#goTeacher', root); if (gt) gt.onclick = function () { go('teacher'); };
+  $('#checkUpdate', root).onclick = function () { window.forceUpdateApp(); };
   $('#delDemo', root).onclick = function () {
     confirmBox('刪除示範資料？', '示範任務同詞書會被刪除，你自己嘅資料唔受影響。', '刪除').then(function (ok) {
       if (!ok) return;
@@ -2477,19 +2482,87 @@ VIEWS.teacher = function (root) {
 window.addEventListener('beforeinstallprompt', function (e) {
   e.preventDefault(); window._deferredInstall = e;
 });
+/* ----- app update: never let a stale SW cache trap the user on an old version.
+   Force update clears Cache Storage only; localStorage (records + AI keys) is untouched. ----- */
+window.forceUpdateApp = function () {
+  toast('更新緊，唔會刪你嘅記錄同 AI Key…');
+  var jobs = [];
+  if ('serviceWorker' in navigator) {
+    jobs.push(navigator.serviceWorker.getRegistration().then(function (reg) {
+      return reg ? reg.update().catch(function () {}) : null;
+    }).catch(function () {}));
+  }
+  if (window.caches) {
+    jobs.push(caches.keys().then(function (keys) {
+      return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+    }).catch(function () {}));
+  }
+  Promise.all(jobs).then(function () {
+    location.replace(location.pathname + '?upd=' + Date.now());
+  });
+};
+function versionNewer(a, b) {
+  var pa = String(a).split('.'), pb = String(b).split('.');
+  for (var i = 0; i < 3; i++) {
+    var x = parseInt(pa[i] || '0', 10), y = parseInt(pb[i] || '0', 10);
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+function showUpdateBanner(latest) {
+  if (document.getElementById('updBanner')) return;
+  var bar = document.createElement('div');
+  bar.id = 'updBanner';
+  bar.setAttribute('role', 'alert');
+  bar.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:95;' +
+    'background:#4a2c17;color:#fff3d9;border-radius:16px;padding:12px 14px;display:flex;gap:10px;align-items:center;' +
+    'box-shadow:0 6px 24px rgba(58,33,16,.4);font-weight:700';
+  bar.innerHTML = '<span style="flex:1">有新版本 v' + latest + '（你而家 v' + VERSION + '）</span>' +
+    '<button id="updNow" style="min-height:48px;padding:10px 18px;border:none;border-radius:999px;' +
+    'background:linear-gradient(135deg,#f6c453,#e8a33d);color:#3a2110;font-weight:800;font-family:inherit;cursor:pointer">立即更新</button>';
+  document.body.appendChild(bar);
+  document.getElementById('updNow').onclick = function () { window.forceUpdateApp(); };
+}
+function checkLatestVersion() {
+  if (location.protocol.indexOf('http') !== 0) return;
+  fetch('version.json?ts=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+    return r.ok ? r.json() : null;
+  }).then(function (d) {
+    if (d && d.version && versionNewer(d.version, VERSION)) showUpdateBanner(d.version);
+  }).catch(function () {});
+}
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
+  var hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (!hadController) return; /* first install: no reload needed */
+    try {
+      if (sessionStorage.getItem('dwb-sw-reloaded')) return;
+      sessionStorage.setItem('dwb-sw-reloaded', '1');
+    } catch (e) {}
+    location.reload();
+  });
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('sw.js').then(function (reg) {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+      window._swReg = reg;
+      reg.update().catch(function () {});
       reg.onupdatefound = function () {
         var sw = reg.installing;
         if (!sw) return;
         sw.onstatechange = function () {
           if (sw.state === 'installed' && navigator.serviceWorker.controller) {
-            toast('有新版本，重新整理頁面就會更新 🌻');
+            showUpdateBanner('新');
           }
         };
       };
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') {
+          reg.update().catch(function () {});
+          checkLatestVersion();
+        }
+      });
+      window.addEventListener('online', function () { reg.update().catch(function () {}); });
     }).catch(function () {});
+    checkLatestVersion();
   });
 }
 save();
