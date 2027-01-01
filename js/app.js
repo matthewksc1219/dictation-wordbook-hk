@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA;
-var VERSION = '1.0.0';
+var VERSION = '1.0.1';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -432,7 +432,7 @@ function renderTextCreate(body, p) {
 
 /* ----- photo intake + proofread (BYOK OCR or manual; no fake local OCR) ----- */
 function renderPhotoCreate(body, p) {
-  var hasKey = (S.settings.byok || []).some(function (k) { return k.key && k.endpoint; });
+  var hasKey = !!activeByok();
   body.innerHTML = '<div class="card">' + taskFormHTML(p) +
     '<h3>影相錄入</h3>' +
     '<p class="muted">影相要點：光線足、紙張放平、唔好反光、框住成個詞表。</p>' +
@@ -440,7 +440,10 @@ function renderPhotoCreate(body, p) {
     '呢個公開版冇 Muse AI 後端，唔會扮本機 OCR。影相後有兩個做法：' +
     '<br>1. <strong>自備 AI Key（BYOK）</strong>：逐次勾選同意，先將裁剪圖傳去你自己揀嘅 AI 供應商識別；Key 只存你部裝置。' +
     '<br>2. <strong>手動校對</strong>：對住相片預覽自己入詞，唔傳相去任何地方。' +
-    (hasKey ? '<br><span class="badge teal">已設定 BYOK Key</span>' : '<br><span class="badge">未設定 BYOK Key，可去「我的 → AI Key」設定，或者直接手動入詞</span>') +
+    (hasKey ? '<br><span class="badge teal">✅ 已設定 AI Key，可以影相識別</span>'
+      : '<br><span class="badge">⚠️ 未設定 AI Key，影相識別用唔到</span> ' +
+        '<button class="btn small" id="goKeyBtn" style="min-height:44px">去設定 AI Key（免費）</button>' +
+        '<div class="muted small">或者唔用 AI，直接影相後手動入詞都得。</div>') +
     '</div>' +
     '<div class="row"><button class="btn" id="takePhoto">📷 拍照</button>' +
     '<button class="btn ghost" id="pickPhoto">🖼️ 相冊選擇</button></div>' +
@@ -448,6 +451,7 @@ function renderPhotoCreate(body, p) {
     '<input type="file" id="photoLib" accept="image/*" class="sr-only">' +
     '<div id="photoStage" style="margin-top:14px"></div></div>';
   bindSubjectSeg(body);
+  var gkb = $('#goKeyBtn', body); if (gkb) gkb.onclick = goByokSettings;
   $('#takePhoto', body).onclick = function () { $('#photoCam', body).click(); };
   $('#pickPhoto', body).onclick = function () { $('#photoLib', body).click(); };
   function onFile(e) {
@@ -573,12 +577,24 @@ function renderCropStage(body, dataUrl) {
   }
   $('#ocrBtn', stage).onclick = function () {
     var status = $('#ocrStatus', stage);
-    var keyCfg = (S.settings.byok || []).filter(function (k) { return k.key && k.endpoint; })[0];
-    if (!keyCfg) { status.innerHTML = '未設定 AI Key。去「我的 → AI Key（BYOK）」設定，或者用手動校對入詞。唔會扮本機 OCR。'; return; }
-    if (!$('#ocrConsent', stage).checked) { status.innerHTML = '請先勾選同意，先會傳裁剪圖去你嘅 AI 供應商。唔同意可以用手動入詞。'; return; }
+    var btn = $('#ocrBtn', stage);
+    var keyCfg = activeByok();
+    if (!keyCfg) {
+      status.innerHTML = '⚠️ 未設定 AI Key，所以識別唔到。撳下面掣去設定（免費 Gemini 約 2 分鐘），或者用手動校對入詞。<br>' +
+        '<button class="btn small" id="ocrGoKey" style="min-height:48px;margin-top:8px">去設定 AI Key</button>';
+      $('#ocrGoKey', stage).onclick = goByokSettings;
+      return;
+    }
+    if (!$('#ocrConsent', stage).checked) {
+      status.innerHTML = '⚠️ 請先勾選上面「我同意」格，先會傳裁剪圖去你嘅 AI 供應商（' + esc(keyCfg.name || '你設定嘅供應商') + '）。唔同意可以用手動入詞，唔會傳相。';
+      $('#ocrConsent', stage).focus();
+      return;
+    }
     var lang = $('.seg button.on', stage).dataset.l;
-    status.textContent = '識別中…請留喺呢頁。';
+    btn.disabled = true;
+    status.textContent = '⏳ 第 1 步：裁剪緊相片…';
     croppedDataUrl().then(function (cropped) {
+      status.textContent = '⏳ 第 2 步：傳去 ' + (keyCfg.name || 'AI 供應商') + ' 識別中，通常幾秒至半分鐘，請留喺呢頁…';
       return byokVision(keyCfg,
         'Extract dictation vocabulary from this image. Language mode: ' + lang +
         '. Remove numbering, headings, dates, percentages and instructions. ' +
@@ -586,14 +602,17 @@ function renderCropStage(body, dataUrl) {
         'Keep Traditional Chinese characters as printed; keep English words lowercase.',
         cropped);
     }).then(function (txt) {
+      btn.disabled = false;
       var parsed = parseAIJson(txt);
-      if (!parsed || !parsed.items || !parsed.items.length) throw new Error('AI 回覆冇可用清單');
+      if (!parsed || !parsed.items || !parsed.items.length) throw new Error('AI 有回覆但搵唔到詞彙清單。可能係相片太矇或者框錯範圍，請重新影／裁剪再試，或者手動入詞。');
       proof = parsed.items.map(function (it) { return { text: String(it.text || ''), confidence: typeof it.confidence === 'number' ? it.confidence : null }; })
         .filter(function (it) { return it.text.trim(); });
       renderProof();
-      status.textContent = '識別完成 ' + proof.length + ' 項，請逐詞校對先建立任務。相片唔會保存喺呢個 App。';
+      status.textContent = '✅ 識別完成 ' + proof.length + ' 項，請逐詞校對先建立任務。相片唔會保存喺呢個 App。';
     }).catch(function (err) {
-      status.innerHTML = '識別失敗：' + esc(err.message || err) + '。可以重試、重新影／裁剪，或者手動入詞。';
+      btn.disabled = false;
+      status.innerHTML = '❌ 識別失敗：' + esc(err.message || err) +
+        '<br>可以撳多次「用自備 AI Key 識別」重試、重新影／裁剪，或者喺下面校對清單手動入詞。';
     });
   };
   $('#proofSave', stage).onclick = function () {
@@ -638,28 +657,92 @@ function parseAIJson(txt) {
   if (m) { try { return JSON.parse(m[0]); } catch (e) {} }
   return null;
 }
-function byokVision(cfg, prompt, imageDataUrl) {
-  var endpoint = cfg.endpoint.replace(/\/$/, '');
-  var url = /\/chat\/completions$/.test(endpoint) ? endpoint : endpoint + '/chat/completions';
+/* ----- BYOK helpers: presets, plain-language errors, test connection ----- */
+var BYOK_PRESETS = {
+  gemini: { label: 'Google Gemini（免費、唔綁卡，推薦）', name: 'Google Gemini',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash',
+    note: '去 aistudio.google.com/apikey 用 Google 帳戶申請，免費額度唔使綁卡。免費版內容可能俾 Google 用嚟改進產品，唔好傳敏感相。模型名以 AI Studio 顯示為準，可改。' },
+  groq: { label: 'Groq（免費、唔綁卡）', name: 'Groq',
+    endpoint: 'https://api.groq.com/openai/v1', model: 'qwen/qwen3.8-27b',
+    note: '去 console.groq.com/keys 申請，免費唔使綁卡，支援瀏覽器直連。模型名以 Groq 控制台為準，可改；要用識睇相嘅 vision 模型。' },
+  openai: { label: 'OpenAI（收費，要綁卡）', name: 'OpenAI',
+    endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini',
+    note: 'OpenAI 要俾錢同綁卡先用到，唔想俾錢請揀上面免費兩間。' },
+  custom: { label: '自訂（OpenAI 相容）', name: '', endpoint: '', model: '',
+    note: '填供應商俾嘅 OpenAI 相容 endpoint 同識睇相嘅模型名。唔支援瀏覽器直連（CORS）嘅供應商喺呢度會連唔到，要換支援直連嘅。' }
+};
+function presetForEndpoint(endpoint) {
+  endpoint = String(endpoint || '');
+  if (endpoint.indexOf('generativelanguage.googleapis.com') >= 0) return 'gemini';
+  if (endpoint.indexOf('api.groq.com') >= 0) return 'groq';
+  if (endpoint.indexOf('api.openai.com') >= 0) return 'openai';
+  return 'custom';
+}
+function activeByok() {
+  return (S.settings.byok || []).filter(function (k) { return k.key && k.endpoint && k.model; })[0] || null;
+}
+function normalizeChatUrl(endpoint) {
+  var ep = String(endpoint || '').trim().replace(/\s+/g, '');
+  if (ep && !/^https?:\/\//i.test(ep)) ep = 'https://' + ep;
+  ep = ep.replace(/\/+$/, '');
+  if (/\/chat\/completions$/i.test(ep)) return ep;
+  return ep + '/chat/completions';
+}
+function aiPlainError(status, bodyText) {
+  var detail = '';
+  try {
+    var j = JSON.parse(bodyText);
+    detail = (j.error && (j.error.message || j.error.code)) || j.message || '';
+  } catch (e) { detail = String(bodyText || '').slice(0, 120); }
+  var tail = detail ? '（供應商訊息：' + detail + '）' : '';
+  if (status === 401 || status === 403) return 'AI Key 無效或者未開通。請去「我的 → AI Key」檢查 Key 有冇貼啱、係咪嗰間供應商嘅 Key，再撳「測試連線」。' + tail;
+  if (status === 404) return '搵唔到呢個 endpoint 或者模型。請檢查 endpoint 網址同模型名有冇打錯，模型名要跟供應商控制台顯示嘅寫法。' + tail;
+  if (status === 400) return '供應商唔接受今次請求，多數係模型唔識睇相，或者模型名唔啱。請換識睇相（vision）嘅模型再試。' + tail;
+  if (status === 429) return '免費額度用完或者太密。等一陣再試，或者去供應商控制台睇額度；唔使急住俾錢升級。' + tail;
+  if (status >= 500) return 'AI 供應商暫時忙／故障。等幾分鐘再試，或者改用人手入詞。' + tail;
+  return 'AI 供應商回覆錯誤 ' + status + '。請撳「測試連線」檢查設定，或者改用人手入詞。' + tail;
+}
+function byokChat(cfg, messages, maxTokens) {
+  var url = normalizeChatUrl(cfg.endpoint);
+  var ctrl = ('AbortController' in window) ? new AbortController() : null;
+  var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 60000) : null;
   return fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.key },
-    body: JSON.stringify({
-      model: cfg.model || 'gpt-4o-mini',
-      messages: [{ role: 'user', content: [
-        { type: 'text', text: prompt },
-        { type: 'image_url', image_url: { url: imageDataUrl } }
-      ] }],
-      temperature: 0
-    })
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + String(cfg.key || '').trim() },
+    body: JSON.stringify({ model: String(cfg.model || '').trim(), messages: messages, temperature: 0, max_tokens: maxTokens || 1500 }),
+    signal: ctrl ? ctrl.signal : undefined
   }).then(function (r) {
-    if (!r.ok) return r.text().then(function (t) { throw new Error('AI 供應商回覆 ' + r.status + '：' + t.slice(0, 160)); });
+    if (timer) clearTimeout(timer);
+    if (!r.ok) return r.text().then(function (t) { throw new Error(aiPlainError(r.status, t)); });
     return r.json();
   }).then(function (j) {
     var c = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-    if (!c) throw new Error('AI 回覆格式唔啱');
+    if (Array.isArray(c)) c = c.map(function (part) { return part.text || ''; }).join('');
+    if (!c) throw new Error('AI 有回覆但內容係空嘅。請換一個識睇相嘅模型再試，或者手動入詞。');
     return c;
+  }).catch(function (err) {
+    if (timer) clearTimeout(timer);
+    if (err && err.name === 'AbortError') throw new Error('等太耐冇回覆（超過 60 秒）。請檢查網絡再試，或者改用人手入詞。');
+    if (err instanceof TypeError) throw new Error('連唔到 AI 供應商。可能係：冇網絡、endpoint 網址打錯，或者呢間供應商唔支援瀏覽器直連（CORS）。請去「我的 → AI Key」撳「測試連線」檢查，或者換 Gemini／Groq 呢啲支援直連嘅免費供應商。');
+    throw err;
   });
+}
+function byokVision(cfg, prompt, imageDataUrl) {
+  return byokChat(cfg, [{ role: 'user', content: [
+    { type: 'text', text: prompt },
+    { type: 'image_url', image_url: { url: imageDataUrl } }
+  ] }], 1500);
+}
+function testByok(cfg) {
+  return byokChat(cfg, [{ role: 'user', content: 'Reply with the single word OK.' }], 10)
+    .then(function () { return true; });
+}
+function goByokSettings() {
+  go('me');
+  setTimeout(function () {
+    var card = document.getElementById('byokCard');
+    if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); card.style.outline = '3px solid #e07b39'; }
+  }, 80);
 }
 
 /* ----- task detail ----- */
@@ -1492,18 +1575,24 @@ VIEWS.grade = function (root, p) {
     reader.onload = function () {
       var dataUrl = reader.result;
       var stage = $('#gStage', root);
-      var hasKey = (S.settings.byok || []).some(function (k) { return k.key && k.endpoint; });
+      var hasKey = !!activeByok();
       stage.innerHTML = '<img class="photo" src="' + dataUrl + '" alt="手寫默書相">' +
         '<div class="checkrow"><input type="checkbox" id="gConsent" style="width:28px;height:28px">' +
         '<div class="grow"><strong>我同意將呢張相傳去我設定嘅 AI 供應商辨識手寫</strong>' +
-        '<div class="muted small">唔同意就用人手改卷，唔會傳相。' + (hasKey ? '' : '（未設定 AI Key，請去「我的 → AI Key」設定）') + '</div></div></div>' +
+        '<div class="muted small">唔同意就用人手改卷，唔會傳相。' + (hasKey ? '' : '（⚠️ 未設定 AI Key，辨識用唔到）') + '</div></div></div>' +
+        (hasKey ? '' : '<button class="btn ghost block" id="gGoKey" style="margin-bottom:10px">去設定 AI Key（免費）</button>') +
         '<button class="btn block" id="gAI">用自備 AI Key 辨識</button><p id="gStatus" class="muted"></p>';
+      var ggk = $('#gGoKey', stage); if (ggk) ggk.onclick = goByokSettings;
       $('#gAI', stage).onclick = function () {
-        var cfg = (S.settings.byok || []).filter(function (k) { return k.key && k.endpoint; })[0];
+        var cfg = activeByok();
         var status = $('#gStatus', stage);
-        if (!cfg) { status.textContent = '未設定 AI Key，可以用人手改卷。'; return; }
-        if (!$('#gConsent', stage).checked) { status.textContent = '請先勾選同意，先會傳相。'; return; }
-        status.textContent = '辨識中…';
+        if (!cfg) {
+          status.innerHTML = '⚠️ 未設定 AI Key，所以辨識唔到。撳上面「去設定 AI Key」，或者改用人手改卷。';
+          return;
+        }
+        if (!$('#gConsent', stage).checked) { status.textContent = '⚠️ 請先勾選同意格，先會傳相去你嘅 AI 供應商。'; $('#gConsent', stage).focus(); return; }
+        $('#gAI', stage).disabled = true;
+        status.textContent = '⏳ 辨識中…通常幾秒至半分鐘，請留喺呢頁。';
         byokVision(cfg,
           'This is a photo of handwritten dictation answers. Target words in order: ' +
           JSON.stringify(items.map(function (i) { return i.text; })) +
@@ -1512,7 +1601,7 @@ VIEWS.grade = function (root, p) {
           'If unreadable, heard="" and confidence low.',
           dataUrl).then(function (txt) {
           var parsed = parseAIJson(txt);
-          if (!parsed || !parsed.rows) throw new Error('AI 回覆冇可用結果');
+          if (!parsed || !parsed.rows) throw new Error('AI 有回覆但搵唔到辨識結果。請重新影清楚啲再試，或者用人手改卷。');
           var rows = items.map(function (item, i) {
             var r = parsed.rows[i] || {};
             return { target: item.text, heard: String(r.heard || ''), ok: !!r.ok,
@@ -1520,7 +1609,8 @@ VIEWS.grade = function (root, p) {
           });
           renderGrading(rows, dataUrl);
         }).catch(function (err) {
-          status.innerHTML = '辨識失敗：' + esc(err.message || err) + '。可以改用人手改卷。';
+          $('#gAI', stage).disabled = false;
+          status.innerHTML = '❌ 辨識失敗：' + esc(err.message || err) + '<br>可以重試，或者改用人手改卷。';
         });
       };
     };
@@ -1972,9 +2062,11 @@ VIEWS.me = function (root) {
     '<div class="checkrow"><div class="grow"><strong>聲調顏色</strong></div>' +
     '<label class="toggle"><input type="checkbox" id="setToneColor" ' + (st.toneColor ? 'checked' : '') + '><i></i></label></div>' +
     '<button class="btn block" id="saveSettings" style="margin-top:12px">儲存設定</button></div>' +
-    '<div class="card"><h3 style="margin-top:0">AI Key（BYOK，自備）</h3>' +
-    '<p class="muted small">影相 OCR 同影相改手寫要用你自己嘅 AI Key（OpenAI 相容 endpoint，最多 5 個）。' +
-    'Key 只存呢部裝置，匯出備份會剔除，費用你自己俾供應商；建議揀免費、唔綁卡嘅。冇 Key 時手動入詞同人手改卷照用。</p>' +
+    '<div class="card" id="byokCard"><h3 style="margin-top:0">AI Key（影相 OCR 要用）</h3>' +
+    '<p class="muted small">一步步嚟：1️⃣ 撳「＋ 加 AI Key」→ 2️⃣ 揀供應商（推薦 Google Gemini，免費唔綁卡）→ ' +
+    '3️⃣ 貼上 Key（自動儲存，會顯示「已儲存 ✓」）→ 4️⃣ 撳「測試連線」見到成功 → 5️⃣ 去影相 OCR。<br>' +
+    'Key 只存呢部裝置呢個瀏覽器／主畫面 App 入面，匯出備份會剔除；喺 Safari 入嘅 Key，主畫面 App 要另外入一次（兩邊儲存分開）。' +
+    '費用同額度跟你揀嘅供應商，申請前請核實收費，唔好俾人推付費升級。冇 Key 時手動入詞同人手改卷照用。</p>' +
     '<div id="byokList"></div><button class="btn ghost block" id="addByok">＋ 加 AI Key</button></div>' +
     '<div class="card"><h3 style="margin-top:0">' + esc(t('backup')) + '</h3>' +
     '<p class="muted small">資料只存呢部裝置。匯出備份檔自己保管；亦可下載後上載去你自己嘅 Google Drive／OneDrive（用你自己帳戶登入，唔經我哋伺服器，唔使俾密碼）。</p>' +
@@ -2035,7 +2127,8 @@ VIEWS.me = function (root) {
     st.timerOn = $('#setTimer', root).checked;
     st.showPinyin = $('#setPinyin', root).checked;
     st.toneColor = $('#setToneColor', root).checked;
-    save(); toast('設定已儲存');
+    flushByokInputs(root);
+    save(); toast('設定已儲存（AI Key 一併儲存）');
   };
   $('#profileSel', root).onchange = function () { S.activeProfile = this.value; save(); render(); };
   $('#addProfile', root).onclick = function () {
@@ -2051,7 +2144,8 @@ VIEWS.me = function (root) {
   renderByok(root);
   $('#addByok', root).onclick = function () {
     if ((st.byok || []).length >= 5) { toast('最多 5 個 AI Key'); return; }
-    st.byok.push({ name: '', endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini', key: '' });
+    if (!st.byok) st.byok = [];
+    st.byok.push({ name: BYOK_PRESETS.gemini.name, endpoint: BYOK_PRESETS.gemini.endpoint, model: BYOK_PRESETS.gemini.model, key: '' });
     save(); renderByok(root);
   };
   $('#exportBtn', root).onclick = function () {
@@ -2124,27 +2218,122 @@ VIEWS.me = function (root) {
     });
   };
 };
+function byokSavedLabel(k) {
+  if (!k || !k.key) return '⚪ 未入 Key';
+  var tail = k.key.length > 4 ? k.key.slice(-4) : '••••';
+  var ok = false;
+  try {
+    var raw = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
+    var saved = (raw.settings && raw.settings.byok) || [];
+    ok = saved.some(function (x) { return x.key === k.key; });
+  } catch (e) {}
+  return ok ? '✅ 已儲存喺呢部裝置（尾四位 ••••' + tail + '），重新整理都仲喺度'
+            : '⚠️ 未儲存成功，請再入一次';
+}
+function flushByokInputs(root) {
+  var list = $('#byokList', root); if (!list) return;
+  (S.settings.byok || []).forEach(function (k, i) {
+    var name = $('[data-bk-name="' + i + '"]', list);
+    if (!name) return;
+    k.name = name.value.trim();
+    k.endpoint = $('[data-bk-endpoint="' + i + '"]', list).value.trim();
+    k.model = $('[data-bk-model="' + i + '"]', list).value.trim();
+    k.key = $('[data-bk-key="' + i + '"]', list).value.replace(/\s+/g, '');
+  });
+  save();
+}
 function renderByok(root) {
   var list = $('#byokList', root); if (!list) return;
-  var byok = S.settings.byok || [];
-  if (!byok.length) { list.innerHTML = '<p class="muted small">未設定 AI Key。影相 OCR 會用手動校對。</p>'; return; }
+  if (!S.settings.byok) S.settings.byok = [];
+  var byok = S.settings.byok;
+  if (!byok.length) {
+    list.innerHTML = '<div class="card warm" style="margin:8px 0"><strong>未設定 AI Key</strong>' +
+      '<p class="small" style="margin:.4em 0">影相 OCR 要有 AI Key 先識別到。推薦免費唔綁卡：<br>' +
+      '1️⃣ Google Gemini：去 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> 申請<br>' +
+      '2️⃣ Groq：去 <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> 申請<br>' +
+      '申請前請核實收費同免費額度。攞到 Key 之後撳下面「＋ 加 AI Key」，揀供應商、貼上 Key 就自動儲存。</p></div>';
+    return;
+  }
   list.innerHTML = byok.map(function (k, i) {
-    return '<div class="card" style="margin:8px 0"><strong>Key ' + (i + 1) + '</strong>' +
+    var preset = presetForEndpoint(k.endpoint);
+    return '<div class="card" style="margin:8px 0"><strong>Key ' + (i + 1) + '</strong> ' +
+      '<span class="badge ' + (k.key ? 'teal' : '') + '" data-bk-status="' + i + '">' + esc(byokSavedLabel(k)) + '</span>' +
+      '<label class="flabel">供應商</label><select data-bk-preset="' + i + '">' +
+      Object.keys(BYOK_PRESETS).map(function (pk) {
+        return '<option value="' + pk + '" ' + (preset === pk ? 'selected' : '') + '>' + esc(BYOK_PRESETS[pk].label) + '</option>';
+      }).join('') + '</select>' +
+      '<p class="muted small" data-bk-note="' + i + '">' + esc(BYOK_PRESETS[preset].note) + '</p>' +
       '<label class="flabel">名稱</label><input type="text" data-bk-name="' + i + '" value="' + esc(k.name || '') + '" placeholder="例如：我的 AI">' +
-      '<label class="flabel">Endpoint（OpenAI 相容）</label><input type="text" data-bk-endpoint="' + i + '" value="' + esc(k.endpoint || '') + '">' +
-      '<label class="flabel">模型</label><input type="text" data-bk-model="' + i + '" value="' + esc(k.model || '') + '">' +
-      '<label class="flabel">API Key（只存呢部裝置）</label><input type="password" data-bk-key="' + i + '" value="' + esc(k.key || '') + '" autocomplete="off">' +
-      '<div class="row" style="margin-top:10px"><button class="btn ghost small" data-bk-save="' + i + '">儲存</button>' +
-      '<button class="btn danger small" data-bk-del="' + i + '">刪除</button></div></div>';
+      '<label class="flabel">Endpoint 網址（揀供應商會自動填，唔使改）</label><input type="text" data-bk-endpoint="' + i + '" value="' + esc(k.endpoint || '') + '" autocapitalize="off" autocorrect="off" spellcheck="false">' +
+      '<label class="flabel">模型名（要識睇相嘅 vision 模型）</label><input type="text" data-bk-model="' + i + '" value="' + esc(k.model || '') + '" autocapitalize="off" autocorrect="off" spellcheck="false">' +
+      '<label class="flabel">API Key（貼上即自動儲存，只存呢部裝置）</label>' +
+      '<input type="password" data-bk-key="' + i + '" value="' + esc(k.key || '') + '" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="喺呢度貼上 Key">' +
+      '<div class="row" style="margin-top:10px"><button class="btn small" data-bk-save="' + i + '">💾 儲存 Key</button>' +
+      '<button class="btn teal small" data-bk-test="' + i + '">🔌 測試連線</button>' +
+      '<button class="btn ghost small" data-bk-clear="' + i + '">清除 Key</button>' +
+      '<button class="btn danger small" data-bk-del="' + i + '">刪除</button></div>' +
+      '<p class="small" data-bk-testmsg="' + i + '" style="margin:.6em 0 0"></p></div>';
   }).join('');
+  function refreshStatus(i) {
+    var st = $('[data-bk-status="' + i + '"]', list);
+    if (st) { st.textContent = byokSavedLabel(byok[i]); st.className = 'badge ' + (byok[i].key ? 'teal' : ''); }
+  }
+  function autoSave(i) { flushByokInputs(root); refreshStatus(i); }
+  byok.forEach(function (k, i) {
+    ['name', 'endpoint', 'model', 'key'].forEach(function (field) {
+      var inp = $('[data-bk-' + field + '="' + i + '"]', list);
+      if (!inp) return;
+      inp.addEventListener('input', function () { autoSave(i); });
+      inp.addEventListener('change', function () { autoSave(i); });
+    });
+    var sel = $('[data-bk-preset="' + i + '"]', list);
+    sel.onchange = function () {
+      var pr = BYOK_PRESETS[sel.value];
+      if (sel.value !== 'custom') {
+        $('[data-bk-endpoint="' + i + '"]', list).value = pr.endpoint;
+        $('[data-bk-model="' + i + '"]', list).value = pr.model;
+        if (!$('[data-bk-name="' + i + '"]', list).value.trim()) $('[data-bk-name="' + i + '"]', list).value = pr.name;
+      }
+      $('[data-bk-note="' + i + '"]', list).textContent = pr.note;
+      autoSave(i);
+      toast('已揀 ' + pr.label + '，貼上 Key 就自動儲存');
+    };
+  });
   $$('[data-bk-save]', list).forEach(function (b) {
     b.onclick = function () {
       var i = +b.dataset.bkSave;
-      byok[i] = { name: $('[data-bk-name="' + i + '"]', list).value.trim(),
-        endpoint: $('[data-bk-endpoint="' + i + '"]', list).value.trim(),
-        model: $('[data-bk-model="' + i + '"]', list).value.trim(),
-        key: $('[data-bk-key="' + i + '"]', list).value.trim() };
-      save(); toast('AI Key 已儲存喺呢部裝置');
+      autoSave(i);
+      if (!byok[i].key) { toast('未入 Key：請喺 API Key 欄貼上 Key'); return; }
+      if (!byok[i].endpoint || !byok[i].model) { toast('請填 endpoint 同模型名，或者揀上面供應商自動填'); return; }
+      toast('✅ AI Key 已儲存喺呢部裝置');
+      var msg = $('[data-bk-testmsg="' + i + '"]', list);
+      if (msg) msg.textContent = '✅ 已儲存。建議撳「測試連線」確認用到，先去影相 OCR。';
+    };
+  });
+  $$('[data-bk-test]', list).forEach(function (b) {
+    b.onclick = function () {
+      var i = +b.dataset.bkTest;
+      autoSave(i);
+      var msg = $('[data-bk-testmsg="' + i + '"]', list);
+      if (!byok[i].key || !byok[i].endpoint || !byok[i].model) {
+        msg.textContent = '⚠️ 未填齊：要揀供應商（自動填 endpoint＋模型）同貼上 Key，先測試到。';
+        return;
+      }
+      msg.textContent = '🔌 測試中…用你嘅 Key 發一個最細請求去供應商。';
+      b.disabled = true;
+      testByok(byok[i]).then(function () {
+        b.disabled = false;
+        msg.textContent = '✅ 連線成功！呢把 Key 同模型用到，而家可以去影相 OCR。';
+      }).catch(function (err) {
+        b.disabled = false;
+        msg.textContent = '❌ ' + (err.message || err);
+      });
+    };
+  });
+  $$('[data-bk-clear]', list).forEach(function (b) {
+    b.onclick = function () {
+      var i = +b.dataset.bkClear;
+      byok[i].key = ''; save(); renderByok(root); toast('Key 已清除');
     };
   });
   $$('[data-bk-del]', list).forEach(function (b) {
