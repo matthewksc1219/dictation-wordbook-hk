@@ -4,7 +4,7 @@
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA, TPL = window.DWB_TEMPLATES || { ALL: [] };
 var CLS = window.DWB_CLASSIFY || null, PSG = window.DWB_PASSAGE || { PASSAGES: [] };
-var VERSION = '1.0.10';
+var VERSION = '1.0.11';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -52,7 +52,7 @@ TPL.ALL.forEach(function (pack) {
       var k = w.text.toLowerCase();
       if (!EN_MAP[k]) EN_MAP[k] = { word: w.text, phonetic: w.phonetic || '', meaning: w.meaning || '', example: w.example || '', exampleZh: w.exampleZh || '' };
     } else if (!ZH_MAP[w.text]) {
-      ZH_MAP[w.text] = { word: w.text, pinyin: w.pinyin || '', jyutping: w.jyutping || '', meaning: w.meaning || '' };
+      ZH_MAP[w.text] = { word: w.text, pinyin: w.pinyin || '', jyutping: w.jyutping || '', meaning: w.meaning || '', example: w.example || '' };
     }
   });
 });
@@ -72,7 +72,7 @@ function enrich(text) {
       example: e ? e.example : '', exampleZh: e ? e.exampleZh : '', pinyin: '', jyutping: '' };
   }
   var z = ZH_MAP[text];
-  return { text: text, kind: 'zh', phonetic: '', meaning: z ? z.meaning : '', example: '', exampleZh: '',
+  return { text: text, kind: 'zh', phonetic: '', meaning: z ? z.meaning : '', example: z ? (z.example || '') : '', exampleZh: '',
     pinyin: z ? z.pinyin : '', jyutping: z ? z.jyutping : '', readingUnknown: !z };
 }
 
@@ -308,9 +308,19 @@ function greeting() {
   var h = new Date().getHours();
   return h < 12 ? t('greetMorning') : (h < 18 ? t('greetNoon') : t('greetEvening'));
 }
-function subjectLabel(s) { return { zh: '中文', en: '英文', py: '普通話' }[s] || s; }
+function subjectLabel(s) {
+  var lang = S.settings.lang || 'zh-Hant';
+  var map = lang === 'en' ? { zh: 'Chinese', en: 'English', py: 'Mandarin' }
+    : lang === 'zh-Hans' ? { zh: '中文', en: '英文', py: '普通话' }
+    : { zh: '中文', en: '英文', py: '普通話' };
+  return map[s] || s;
+}
 function fmtDate(ds) {
   var d = new Date(ds + 'T12:00:00');
+  if (isNaN(d.getTime())) return ds || '';
+  if ((S.settings.lang || 'zh-Hant') === 'en') {
+    return d.getDate() + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()] + ' ' + d.getFullYear();
+  }
   return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
 }
 var LAMB_SVG = '<svg viewBox="0 0 100 100" style="width:64px;height:64px" role="img" aria-label="晨光小羊">' +
@@ -329,6 +339,25 @@ var LAMB_SVG = '<svg viewBox="0 0 100 100" style="width:64px;height:64px" role="
 /* ---------- views ---------- */
 var VIEWS = {};
 
+function recommendedPack() {
+  var subj = S.settings.tplSubject || 'zh';
+  var grade = S.settings.tplGrade && S.settings.tplGrade !== 'all' ? S.settings.tplGrade : 'P1';
+  var done = S.settings.tplDone || [];
+  var pool = TPL.ALL.filter(function (p) { return p.subject === subj && p.format !== '句子默書'; });
+  return pool.filter(function (p) { return (p.grade === grade || p.stage === grade) && done.indexOf(p.id) < 0; })[0]
+    || pool.filter(function (p) { return p.grade === grade || p.stage === grade; })[0] || pool[0] || null;
+}
+function startRecommended() {
+  var pack = recommendedPack();
+  if (!pack) { go('templates'); return; }
+  if (!S.settings.tplDone) S.settings.tplDone = [];
+  if (S.settings.tplDone.indexOf(pack.id) < 0) S.settings.tplDone.push(pack.id);
+  var task = { id: C.uid('task'), profile: S.activeProfile, title: pack.title + ' 默書',
+    subject: pack.subject, date: C.todayStr(), joinReview: true, lastScore: null,
+    items: pack.words.map(function (w) { var e = Object.assign(enrich(w.text), w); e.id = C.uid('w'); e.selected = true; return e; }) };
+  S.tasks.push(task); logActivity('create-task', task.title); save();
+  go('dictate', { taskId: task.id });
+}
 VIEWS.home = function (root) {
   var today = C.todayStr();
   var tasks = myTasks().slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
@@ -361,13 +390,20 @@ VIEWS.home = function (root) {
     $('#elderOff', root).onclick = function () { S.settings.elder = false; save(); render(); };
     return;
   }
+  var hasDemo = S.tasks.some(function (x) { return x.demo; }) || S.books.some(function (x) { return x.demo; });
   var html = '<h2>' + esc(greeting()) + '，' + esc(t('ready')) + '</h2>' +
+    (hasDemo ? '<div class="card warm" id="demoBanner"><strong>🏷️ 而家見到嘅有「示範資料」</strong>' +
+      '<p class="small" style="margin:.4em 0">標住「示範資料」嘅任務同詞書係俾你試用嘅，唔係你自己嘅；你自己入嘅唔會有呢個標籤。唔需要可以一鍵清走，唔影響你自己嘅資料。</p>' +
+      '<button class="btn ghost small" id="clearDemo">🧹 一鍵清除示範資料</button></div>' : '') +
     '<button class="btn teal block" id="homeGuide" style="font-size:1.25rem;padding:16px;margin:8px 0 12px">' +
     '🧭 新手引導／唔識點算（撳呢度）</button>';
   if (!S.settings.guideSeen) {
-    html += '<div class="card warm guide-card"><strong>👋 第一次用？三步開始默書</strong>' +
-      '<p class="small" style="margin:.4em 0">1. 揀預設範本（唔使入 Key）或影相入詞 → 2. 預覽詞表 → 3. 開始默書。唔使先入設定。</p>' +
-      '<div class="row"><button class="btn small" id="guideGo">揀範本開始</button>' +
+    var recPack = recommendedPack();
+    html += '<div class="card warm guide-card"><strong>👋 第一次用？撳一撳就開始到</strong>' +
+      '<p class="small" style="margin:.4em 0">推薦範本撳「立即開始」即入默書，唔使入 Key、唔使先入設定；想用自己詞表就撳「自己入詞」，貼上詞語即刻默。</p>' +
+      '<div class="row"><button class="btn small" id="guideStart">✏️ 立即開始' + (recPack ? '：' + esc(recPack.title) : '') + '</button>' +
+      '<button class="btn teal small" id="guideOwn">✏️ 自己入詞即默</button>' +
+      '<button class="btn ghost small" id="guideGo">揀其他範本</button>' +
       '<button class="btn ghost" id="guideElder" style="font-size:1.05rem">👵 幫孫預備默書撳呢度</button>' +
       '<button class="btn ghost small" id="guideSkip">略過</button></div></div>';
   }
@@ -388,7 +424,7 @@ VIEWS.home = function (root) {
       '<button class="btn ghost small" id="todayPlan">倒數溫習計劃</button></div></div>';
   } else {
     html += '<div class="card today-hero" style="text-align:center">' + LAMB_SVG +
-      '<h2>未有默書任務</h2><p>揀一個預設範本，三步就開始到，唔使入 Key。</p>' +
+      '<h2>未有默書任務</h2><p>撳推薦範本即入默書，唔使入 Key；或者自己入詞即默。</p>' +
       '<button class="btn" id="emptyTpl">📚 揀預設範本</button></div>';
   }
   /* 2) Three main ways to create. */
@@ -503,8 +539,21 @@ VIEWS.home = function (root) {
   var wb = $('#wrongBtn', root); if (wb) wb.onclick = function () { go('wrong'); };
   var et = $('#emptyTpl', root); if (et) et.onclick = function () { go('templates'); };
   var hg = $('#homeGuide', root); if (hg) hg.onclick = function () { helpModal(); };
+  var cd = $('#clearDemo', root);
+  if (cd) cd.onclick = function () {
+    confirmBox('清除示範資料？', '只清標住「示範資料」嘅任務同詞書，你自己嘅資料唔受影響。', '清除示範').then(function (ok) {
+      if (!ok) return;
+      S.tasks = S.tasks.filter(function (x) { return !x.demo; });
+      S.books = S.books.filter(function (x) { return !x.demo; });
+      S.demo = false; save(); toast('示範資料已清除'); render();
+    });
+  };
   var gg = $('#guideGo', root);
   if (gg) gg.onclick = function () { S.settings.guideSeen = true; save(); go('templates'); };
+  var gst = $('#guideStart', root);
+  if (gst) gst.onclick = function () { S.settings.guideSeen = true; save(); startRecommended(); };
+  var gow = $('#guideOwn', root);
+  if (gow) gow.onclick = function () { S.settings.guideSeen = true; save(); go('create', { mode: 'text', quick: true }); };
   var ge = $('#guideElder', root);
   if (ge) ge.onclick = function () { S.settings.guideSeen = true; S.settings.elder = true; save(); render(); };
   var gs = $('#guideSkip', root);
@@ -526,7 +575,7 @@ VIEWS.home = function (root) {
 function elderHelp() {
   var m = modal('<h2>🆘 唔識點算？慢慢嚟</h2>' +
     '<p><strong>幫孫預備默書，只要三步：</strong></p>' +
-    '<p>1. 撳「揀默書範本」，揀孫嘅年級<br>2. 撳一課，睇下啲詞<br>3. 撳「立即開始默書」，App 會讀出嚟，孫寫完你撳啱定錯就得</p>' +
+    '<p>1. 撳「揀默書範本」，揀孫嘅年級<br>2. 撳推薦下一課（或者揀一課）<br>3. 撳「立即開始默書」，即入默書，App 會讀出嚟，孫寫完你撳啱定錯就得</p>' +
     '<p>唔識英文、普通話、拼音都唔怕：用現成範本詞表，或者影相入詞，App 會代讀；答案逐字大字顯示，照字形對就得。</p>' +
     '<p class="muted">撳錯唔會冇晒資料，隨時撳「返回」返上一步。影相認字要入一次 Key，可叫仔女幫手入，之後唔使再掂設定。</p>' +
     '<div class="row"><button class="btn ghost" id="ehSpeak">🔊 讀俾我聽</button>' +
@@ -590,7 +639,8 @@ function renderTextCreate(body, p) {
     '<label class="flabel">詞彙／句子（逐行一個，或用逗號、頓號分隔；編號會自動清走）</label>' +
     '<textarea id="fWords" placeholder="學習&#10;友誼&#10;努力&#10;或者：brave, generous, honest"></textarea>' +
     '<div class="muted small" id="wordCount"></div><div id="suggestBox"></div>' +
-    '<button class="btn block" id="fSave" style="margin-top:14px">建立任務</button>' +
+    '<button class="btn teal block" id="fSaveDict" style="margin-top:14px">✏️ 入詞即默（用今日日期，唔使填上面）</button>' +
+    '<button class="btn block" id="fSave" style="margin-top:10px">建立任務（之後先默）</button>' +
     '<button class="btn ghost block" id="fImport" style="margin-top:10px">匯入 CSV／TXT 檔</button>' +
     '<input type="file" id="fFile" accept=".csv,.txt,text/plain,text/csv" class="sr-only"></div>';
   bindSubjectSeg(body);
@@ -624,6 +674,16 @@ function renderTextCreate(body, p) {
     if (!words.length) { toast('請先輸入最少一個詞彙'); return; }
     saveTask(readTaskForm(body), words);
   };
+  $('#fSaveDict', body).onclick = function () {
+    var words = C.parseWords(ta.value);
+    if (!words.length) { toast('請先貼上或輸入最少一個詞彙'); ta.focus(); return; }
+    var form = readTaskForm(body);
+    if (!$('#fTitle', body).value.trim()) form.title = '今日默書（自己入詞）';
+    form.date = C.todayStr();
+    var task = saveTask(form, words);
+    go('dictate', { taskId: task.id });
+  };
+  if (p.quick) setTimeout(function () { ta.focus(); }, 50);
   $('#fImport', body).onclick = function () { $('#fFile', body).click(); };
   $('#fFile', body).onchange = function (e) {
     var f = e.target.files[0]; if (!f) return;
@@ -1346,6 +1406,8 @@ VIEWS.recognize = function (root, p) {
         '<div style="text-align:center;font-size:1.6rem;font-weight:800">' +
         chars.map(function (c, i) { return '<span style="' + (i === charIdx ? 'color:var(--amber);text-decoration:underline' : '') + '">' + esc(c) + '</span>'; }).join('') + '</div>' +
         '<p style="text-align:center" class="muted">' + readingLine(item) + (item.meaning ? ' · ' + esc(item.meaning) : '') + '</p>' +
+        (item.example && item.example.indexOf(item.text) >= 0
+          ? '<p style="text-align:center;font-size:1.1rem">例句：' + esc(item.example) + (item.exampleZh ? '<br><span class="muted small">' + esc(item.exampleZh) + '</span>' : '') + '</p>' : '') +
         (CLS && !S.settings.elder ? '<div class="card" style="text-align:center"><strong>🏷️ 用字分類</strong>' +
           classTagsHTML(item, item.kind === 'en' ? 'en' : 'zh') +
           (item.kind !== 'en' && S.settings.mode === 'advanced' ? '<p class="muted small">' + esc(CLS.zhDetail(item.text)) + '</p>' : '') +
@@ -1548,7 +1610,8 @@ function fourStep(root, pool, subject, task, book) {
         };
       });
     } else if (step === 1) {
-      var sentence = item.example || (item.kind === 'en' ? 'I can see the _____.' : '我喜歡_____。');
+      if (!item.example || item.example.indexOf(item.text) < 0) { step = 2; draw(); return; }
+      var sentence = item.example;
       var cloze = item.kind === 'en'
         ? sentence.replace(new RegExp(item.text, 'i'), '_____')
         : sentence.replace(item.text, '_____');
@@ -2012,7 +2075,7 @@ VIEWS.dictate = function (root, p) {
         var existing = S.wrong.filter(function (w) { return w.profile === S.activeProfile && w.text === r.text; })[0];
         if (existing) { existing.count = (existing.count || 1) + 1; existing.cause = r.cause; existing.nextReview = C.addDays(C.todayStr(), 1); existing.streak = 0; }
         else S.wrong.push({ id: C.uid('wrong'), profile: S.activeProfile, text: r.text, cause: r.cause,
-          count: 1, streak: 0, nextReview: C.addDays(C.todayStr(), 1), fromTask: task.title });
+          count: 1, streak: 0, addedAt: C.todayStr(), lastWrongAt: C.todayStr(), nextReview: C.addDays(C.todayStr(), 1), fromTask: task.title });
       } else {
         var w = S.wrong.filter(function (x) { return x.profile === S.activeProfile && x.text === r.text; })[0];
         if (w) { w.streak = (w.streak || 0) + 1; w.nextReview = C.nextReviewDate(C.todayStr(), w.streak); }
@@ -2277,7 +2340,7 @@ VIEWS.grade = function (root, p) {
         recordMastery(r.text, r.ok);
         if (!r.ok && !S.wrong.some(function (w) { return w.profile === S.activeProfile && w.text === r.text; })) {
           S.wrong.push({ id: C.uid('wrong'), profile: S.activeProfile, text: r.text, cause: r.cause,
-            count: 1, streak: 0, nextReview: C.addDays(C.todayStr(), 1), fromTask: task.title });
+            count: 1, streak: 0, addedAt: C.todayStr(), lastWrongAt: C.todayStr(), nextReview: C.addDays(C.todayStr(), 1), fromTask: task.title });
         }
       });
       logActivity('dictation', task.title + ' 改卷 ' + score); addStars(5 + right, '改卷完成'); save();
@@ -2548,7 +2611,16 @@ VIEWS.report = function (root) {
     rep.dictations + ' 次，練習 ' + rep.practices + ' 次）</p>' +
     '<p>📚 學過詞彙：<strong>' + rep.learned + ' 個</strong> · 已掌握 <strong>' + rep.mastered +
     ' 個</strong> · 學習中 ' + rep.learning + ' 個 · ⭐ ' + rep.stars + ' 粒星（只升唔跌）</p>' +
-    '<h3>常錯詞</h3>' + (rep.topWrong.length
+    '<h3>今週實際錯詞（' + (rep.weekWrong ? rep.weekWrong.length : 0) + ' 個）</h3>' +
+    (rep.weekWrong && rep.weekWrong.length
+      ? '<ul>' + rep.weekWrong.map(function (w) {
+          return '<li><strong>' + esc(w.text) + '</strong>（錯 ' + w.count + ' 次' +
+            (w.cause ? '，錯因：' + esc(causeLabel(w.cause)) : '') +
+            (w.date ? '，' + esc(fmtDate(w.date)) : '') +
+            (w.fromTask ? '，出自「' + esc(w.fromTask) + '」' : '') + '）</li>';
+        }).join('') + '</ul>'
+      : '<p>今週冇錯詞紀錄，做得好！</p>') +
+    '<h3>常錯詞（累計）</h3>' + (rep.topWrong.length
       ? '<ul>' + rep.topWrong.map(function (w) {
           return '<li><strong>' + esc(w.text) + '</strong>（錯 ' + w.count + ' 次' +
             (w.cause ? '，錯因：' + esc(causeLabel(w.cause)) : '') + '）</li>';
@@ -2566,7 +2638,8 @@ VIEWS.report = function (root) {
   $('#repPrint', root).onclick = function () { window.print(); };
   $('#repShare', root).onclick = function () {
     var text = '《默書詞書小管家》一週報告（' + rep.from + ' 至 ' + rep.to + '）：練習 ' +
-      rep.practiceDays + ' 日，學過 ' + rep.learned + ' 詞，已掌握 ' + rep.mastered + ' 詞，⭐' + rep.stars + '。';
+      rep.practiceDays + ' 日，學過 ' + rep.learned + ' 詞，已掌握 ' + rep.mastered + ' 詞，⭐' + rep.stars + '。' +
+      (rep.weekWrong && rep.weekWrong.length ? '今週錯詞：' + rep.weekWrong.map(function (w) { return w.text; }).join('、') + '。' : '今週冇錯詞。');
     if (navigator.share) navigator.share({ title: '一週報告', text: text }).catch(function () {});
     else if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('報告摘要已複製'); });
   };
@@ -2637,15 +2710,20 @@ VIEWS.templates = function (root) {
       return '<button data-s="' + s[0] + '" class="' + (subj === s[0] ? 'on' : '') + '">' + s[1] + '</button>';
     }).join('') + '</div>' +
     '<div class="pills" id="tplGrades"></div>' +
-    '<div class="pills" id="tplThemes"></div>' +
-    '<div class="pills" id="tplFormats"></div>' +
+    (S.settings.mode === 'advanced'
+      ? '<div class="pills" id="tplThemes"></div><div class="pills" id="tplFormats"></div>'
+      : '<details class="fold"><summary>更多篩選（主題／格式，唔揀都得）</summary>' +
+        '<div class="pills" id="tplThemes"></div><div class="pills" id="tplFormats"></div></details>') +
     (S.settings.mode === 'advanced' && !S.settings.elder
       ? '<p class="muted small" style="margin:.2em 0">🏷️ 按用字分類篩選（進階）：</p><div class="pills" id="tplClasses"></div>' : '') +
     '<div class="row" style="margin:10px 0;flex-wrap:wrap">' +
     '<button class="btn teal small" id="goClassify">🏷️ 按用字分類練習</button>' +
     '<button class="btn small" id="goPassage">📜 全句／全篇默書・範文庫</button></div>' +
     '<div id="tplSmart"></div>' +
-    '<div class="searchbar"><input type="text" id="tplSearch" placeholder="🔍 搜尋範本或詞彙…" aria-label="搜尋範本"></div>' +
+    (S.settings.mode === 'advanced'
+      ? '<div class="searchbar"><input type="text" id="tplSearch" placeholder="🔍 搜尋範本或詞彙…" aria-label="搜尋範本"></div>'
+      : '<details class="fold"><summary>🔍 搜尋範本或詞彙</summary><div class="searchbar">' +
+        '<input type="text" id="tplSearch" placeholder="打範本名或詞彙…" aria-label="搜尋範本"></div></details>') +
     '<div id="tplList"></div>' +
     (S.settings.mode === 'advanced'
       ? '<div class="row" style="margin-top:14px"><button class="btn teal" id="tplBulk">批量建立所揀範本任務</button></div>' +
@@ -2717,14 +2795,19 @@ VIEWS.templates = function (root) {
     if (!box) return;
     var done = S.settings.tplDone || [];
     var nextPack = null;
-    if (S.settings.elder) {
+    if (true) {
       nextPack = TPL.ALL.filter(function (p) {
         return p.subject === subj && p.format !== '句子默書' &&
           (grade === 'all' || p.grade === grade || p.stage === grade) &&
           done.indexOf(p.id) < 0;
       })[0] || null;
     }
-    box.innerHTML = '<div class="card warm"><strong>🧠 智能溫習包（自動生成）</strong>' +
+    box.innerHTML = (nextPack
+      ? '<div class="card today-hero" style="padding:14px"><strong style="font-size:1.15rem">⭐ 推薦下一課：' + esc(nextPack.title) + '</strong>' +
+        '<div class="muted small">' + esc(nextPack.grade) + ' · ' + esc(nextPack.theme) + ' · ' + nextPack.words.length + ' 詞（記住你揀嘅年級）</div>' +
+        '<button class="btn block" data-nextpack="' + nextPack.id + '" style="margin-top:8px">✏️ 立即開始呢課默書</button></div>' : '') +
+      (S.settings.mode === 'advanced' || S.settings.elder ? '' : '<details class="fold"><summary>🧠 智能溫習包（溫習／衝刺／錯題，唔揀都得）</summary>') +
+      '<div class="card warm"><strong>🧠 智能溫習包（自動生成）</strong>' +
       '<p class="small" style="margin:.4em 0">溫習包混合之前課詞，衝刺包揀進階挑戰詞，錯題包跟你嘅錯題同到期溫習。</p>' +
       '<div class="row" style="flex-wrap:wrap">' +
       '<button class="btn teal small" data-smart="review">🔁 溫習包</button>' +
@@ -2739,7 +2822,7 @@ VIEWS.templates = function (root) {
       (nextPack ? '<p style="margin:.6em 0 0"><strong>👵 推薦下一課：' + esc(nextPack.title) + '</strong>（' +
         esc(nextPack.term || '') + ' · 第 ' + nextPack.lesson + ' 課） ' +
         '<button class="btn small" data-nextpack="' + nextPack.id + '">開始呢課</button></p>' : '') +
-      '</div>';
+      '</div>' + (S.settings.mode === 'advanced' || S.settings.elder ? '' : '</details>');
     $$('[data-smart]', box).forEach(function (b) {
       b.onclick = function () {
         var words = smartWords(b.dataset.smart);
@@ -2828,7 +2911,7 @@ VIEWS.templates = function (root) {
       b.onclick = function () {
         var pack = packById(b.dataset.tpltask);
         saveTask({ title: pack.title + ' 默書', subject: pack.subject,
-          date: C.addDays(C.todayStr(), 3), joinReview: true }, pack.words);
+          date: C.todayStr(), joinReview: true }, pack.words);
       };
     });
     $$('[data-tplbook]', root).forEach(function (b) {
@@ -2901,7 +2984,7 @@ VIEWS.templates = function (root) {
         var words = chosen(); if (!words.length) { toast('請揀最少一個詞'); return; }
         closeModal();
         saveTask({ title: pack.name + ' 默書', subject: pack.subject,
-          date: C.addDays(C.todayStr(), 3), joinReview: true }, words);
+          date: C.todayStr(), joinReview: true }, words);
       };
       $('#pkBook', m).onclick = function () {
         var words = chosen(); if (!words.length) { toast('請揀最少一個詞'); return; }
@@ -3452,10 +3535,22 @@ VIEWS.wizard = function (root, p) {
   var nx = $('#wizNext', root); if (nx) nx.onclick = function () { go('wizard', { flow: p.flow, step: step + 1 }); };
   var pv = $('#wizPrev', root); if (pv) pv.onclick = function () { go('wizard', { flow: p.flow, step: step - 1 }); };
   var dn = $('#wizDone', root);
-  if (dn) dn.onclick = function () {
-    go(p.flow === 'photo' ? 'create' : p.flow === 'marking' ? 'home' : 'templates',
-       p.flow === 'photo' ? { mode: 'photo' } : {});
-  };
+  if (dn) {
+    if (p.flow === 'templates' || p.flow === 'elder') {
+      var rp = recommendedPack();
+      dn.textContent = '✏️ 立即開始' + (rp ? '：' + rp.title : '默書');
+      dn.onclick = function () { startRecommended(); };
+      var alt = document.createElement('button');
+      alt.className = 'btn ghost block'; alt.style.marginTop = '8px';
+      alt.textContent = '揀其他範本（睇列表）';
+      alt.onclick = function () { go('templates'); };
+      root.appendChild(alt);
+    } else {
+      dn.onclick = function () {
+        go(p.flow === 'photo' ? 'create' : 'home', p.flow === 'photo' ? { mode: 'photo' } : {});
+      };
+    }
+  }
   $('#wizSkip', root).onclick = function () { go('home'); };
 };
 VIEWS.demo = function (root) {
@@ -3695,9 +3790,15 @@ VIEWS.book = function (root, p) {
   if (!book) { root.innerHTML = '<p>搵唔到詞書。</p>'; return; }
   var html = backBtn() + '<h2>' + esc(book.title) + '</h2><p class="muted">' + book.words.length + ' 條' +
     (book.demo ? ' · ' + esc(t('demo')) : '') + '</p>' +
-    '<div class="row"><button class="btn" id="bookLearn">✏️ 開始學習</button>' +
-    '<button class="btn teal" id="bookPractice">練習</button>' +
-    '<button class="btn ghost" id="bookTask">變默書任務</button></div><div style="margin-top:14px">' +
+    (book.words.length
+      ? '<div class="row"><button class="btn" id="bookLearn">✏️ 開始學習</button>' +
+        '<button class="btn teal" id="bookPractice">練習</button>' +
+        '<button class="btn ghost" id="bookTask">變默書任務</button></div>'
+      : '<div class="card warm"><strong>呢本詞書仲係 0 個詞</strong>' +
+        '<p class="small" style="margin:.4em 0">下一步：喺下面貼上單詞撳「加入詞書」，或者去預設範本揀一課加入。加咗詞先開始到學習同默書。</p>' +
+        '<div class="row"><button class="btn small" id="bookEmptyAdd">⬇ 去下面加詞</button>' +
+        '<button class="btn teal small" id="bookEmptyTpl">📚 去揀預設範本</button></div></div>') +
+    '<div style="margin-top:14px">' +
     book.words.map(function (w, i) {
       var m = S.mastery[masteryKey(w.text)];
       var lv = m ? ['新詞', '學習中', '待鞏固', '已掌握'][m.level] : '新詞';
@@ -3726,12 +3827,16 @@ VIEWS.book = function (root, p) {
     });
     save(); render(); toast('已加入 ' + words.length + ' 個詞');
   };
-  $('#bookLearn', root).onclick = function () {
+  var bea = $('#bookEmptyAdd', root);
+  if (bea) bea.onclick = function () { var ta2 = $('#bookAdd', root); ta2.scrollIntoView({ behavior: 'smooth' }); ta2.focus(); };
+  var bet = $('#bookEmptyTpl', root);
+  if (bet) bet.onclick = function () { go('templates'); };
+  if ($('#bookLearn', root)) $('#bookLearn', root).onclick = function () {
     if (!book.words.length) { toast('詞書係空嘅'); return; }
     fourStep(root, C.shuffle(book.words).slice(0, 10), 'en', null, book);
   };
-  $('#bookPractice', root).onclick = function () { go('practice', { bookId: book.id }); };
-  $('#bookTask', root).onclick = function () {
+  if ($('#bookPractice', root)) $('#bookPractice', root).onclick = function () { go('practice', { bookId: book.id }); };
+  if ($('#bookTask', root)) $('#bookTask', root).onclick = function () {
     saveTask({ title: book.title + ' 默書', subject: 'en', date: C.addDays(C.todayStr(), 2), joinReview: true },
       book.words.map(function (w) { return w.text; }));
   };

@@ -17,7 +17,19 @@
   /* Parse pasted text into items: lines / commas / enumeration commas. Strips numbering. */
   function parseWords(text) {
     if (!text) return [];
-    var raw = String(text).replace(/\r/g, '\n').split(/[\n,，、;；]+/);
+    var cleaned = String(text).replace(/\r/g, '\n').replace(/\u3000/g, ' ');
+    /* Inline numbered lists on one line: "1. 學習 2. 友誼" -> separate items. */
+    cleaned = cleaned.replace(/\s+(?=\d+\s*[.、)）:：]\s*[^\s])/g, '\n');
+    /* Space-separated Chinese words on one line: "學習 友誼 努力" -> separate.
+       Only split when every chunk is CJK (sentences with punctuation stay whole). */
+    cleaned = cleaned.split('\n').map(function (line) {
+      var parts = line.trim().split(/\s+/);
+      if (parts.length > 1 && parts.every(function (p) {
+        return /^[\u3400-\u9fff]{1,6}$/.test(p.replace(/^\d+\s*[.、)）:：]\s*/, ''));
+      })) return parts.join('\n');
+      return line;
+    }).join('\n');
+    var raw = cleaned.split(/[\n,，、;；\t]+/);
     var out = [], seen = {};
     raw.forEach(function (s) {
       s = s.trim().replace(/^\d+\s*[.、)）:：]\s*/, '').replace(/^[（(]\d+[)）]\s*/, '').trim();
@@ -244,6 +256,12 @@
     var mastered = keys.filter(function (k) { return state.mastery[k].level >= 3; }).length;
     var learning = keys.filter(function (k) { return state.mastery[k].level < 3; }).length;
     var wrongMine = (state.wrong || []).filter(function (w) { return w.profile === profile; });
+    var weekWrong = wrongMine.filter(function (w) {
+      var d = w.lastWrongAt || w.addedAt;
+      return !d || (d >= from && d <= today);
+    }).slice().sort(function (a, b) { return (b.count || 1) - (a.count || 1); })
+      .map(function (w) { return { text: w.text, count: w.count || 1, cause: w.cause || '',
+        date: w.lastWrongAt || w.addedAt || '', fromTask: w.fromTask || '' }; });
     var topWrong = wrongMine.slice().sort(function (a, b) { return (b.count || 1) - (a.count || 1); })
       .slice(0, 8).map(function (w) { return { text: w.text, count: w.count || 1, cause: w.cause || '' }; });
     var due = targetedWords(state.mastery, state.wrong, profile, today)
@@ -254,7 +272,7 @@
       dictations: acts.filter(function (a) { return a.kind === 'dictation'; }).length,
       practices: acts.filter(function (a) { return a.kind === 'practice'; }).length,
       learned: keys.length, mastered: mastered, learning: learning,
-      stars: state.stars || 0, topWrong: topWrong,
+      stars: state.stars || 0, topWrong: topWrong, weekWrong: weekWrong,
       causes: causeStats(wrongMine), dueCount: due
     };
   }
