@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA;
-var VERSION = '1.0.3';
+var VERSION = '1.0.4';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -60,7 +60,7 @@ function defaultSettings() {
   return { lang: 'zh-Hant', mode: 'general', font: 'std', lowStim: false,
     voiceLang: 'yue', voiceTone: 1, speed: 1, repeatGap: 3, wordRepeat: 2, sentRepeat: 3,
     writeSecPerChar: 6, readPunct: false, order: 'seq', showPinyin: true, toneColor: true,
-    dictMode: 'self', timerOn: true, byok: [] };
+    dictMode: 'self', timerOn: true, byok: [], lastBackupAt: null, backupSnoozeUntil: null };
 }
 function seedDemo() {
   var today = C.todayStr();
@@ -135,20 +135,42 @@ function dueReviewWords() {
 var voices = [];
 function refreshVoices() { try { voices = window.speechSynthesis ? speechSynthesis.getVoices() : []; } catch (e) { voices = []; } }
 if (window.speechSynthesis) { refreshVoices(); speechSynthesis.onvoiceschanged = refreshVoices; }
-function pickVoice(lang) {
+function voiceLangLabel(lang) { return { yue: '粵語', putonghua: '普通話', en: '英文' }[lang] || lang; }
+function voicesFor(lang) {
   refreshVoices();
   var prefs = { yue: ['zh-hk', 'yue'], putonghua: ['zh-cn', 'zh-tw', 'cmn'], en: ['en-gb', 'en-us', 'en'] }[lang] || ['en'];
-  for (var i = 0; i < prefs.length; i++) {
-    var v = voices.filter(function (x) { return (x.lang || '').toLowerCase().indexOf(prefs[i]) === 0; });
-    if (v.length) return v[Math.min((S.settings.voiceTone || 1) - 1, v.length - 1)];
-  }
-  return null;
+  var out = [];
+  prefs.forEach(function (p) {
+    voices.forEach(function (x) {
+      if ((x.lang || '').toLowerCase().indexOf(p) === 0 && out.indexOf(x) < 0) out.push(x);
+    });
+  });
+  return out;
+}
+function pickVoice(lang) {
+  var v = voicesFor(lang);
+  if (!v.length) return null;
+  return v[Math.min((S.settings.voiceTone || 1) - 1, v.length - 1)];
 }
 function voiceReport() {
   return [['yue', '粵語'], ['putonghua', '普通話'], ['en', '英文']].map(function (p) {
+    var list = voicesFor(p[0]);
     var v = pickVoice(p[0]);
-    return { lang: p[0], label: p[1], voice: v ? (v.name + ' (' + v.lang + ')') : null };
+    return { lang: p[0], label: p[1], voices: list,
+      voice: v ? (v.name + ' (' + v.lang + ')') : null };
   });
+}
+function missingVoiceLangs(needed) {
+  refreshVoices();
+  if (!voices.length) return []; // voice list not loaded yet: cannot judge, lang tag decides
+  return needed.filter(function (l) { return !voicesFor(l).length; });
+}
+var lastVoiceWarn = 0;
+function warnNoVoice(lang) {
+  var now = Date.now();
+  if (now - lastVoiceWarn < 8000) return;
+  lastVoiceWarn = now;
+  toast('⚠️ 呢部裝置未偵測到' + voiceLangLabel(lang) + '聲，唔會用其他語言聲扮。去「我的 → 語音」睇聲音檢查。');
 }
 var speakQueue = [], speaking = false;
 function speak(text, lang, opts) {
@@ -163,7 +185,14 @@ function pumpSpeak() {
   if (speaking || !speakQueue.length) return;
   var job = speakQueue.shift(); speaking = true;
   var u = new SpeechSynthesisUtterance(job.text);
-  var v = pickVoice(job.lang);
+  var v = job.opts.voice || pickVoice(job.lang);
+  if (!v && voices.length) {
+    /* Never substitute another language's voice and pretend it is the
+       requested one. Only when the voice list has not loaded at all do we
+       fall through to the language tag and let the system choose. */
+    warnNoVoice(job.lang);
+    speaking = false; job.resolve(false); pumpSpeak(); return;
+  }
   if (v) { u.voice = v; u.lang = v.lang; }
   else u.lang = { yue: 'zh-HK', putonghua: 'zh-CN', en: 'en-GB' }[job.lang] || 'en-GB';
   u.rate = (job.opts.rate || S.settings.speed || 1);
@@ -336,7 +365,23 @@ VIEWS.home = function (root) {
       '<div class="entry" data-tool="pair"><span class="ic">👨‍👩‍👧</span>親子雙人</div>' +
       '<div class="entry" data-tool="plan"><span class="ic">🗓️</span>溫習計劃</div></div>';
   }
+  var bk = C.backupStatus(S.settings.lastBackupAt, S.settings.backupSnoozeUntil, today);
+  var hasOwnData = S.tasks.some(function (x) { return !x.demo; }) || S.books.some(function (x) { return !x.demo; }) || S.activity.length >= 3;
+  if (bk.due && hasOwnData) {
+    html += '<div class="card warm" id="backupCard"><strong>💾 記得備份</strong>' +
+      '<p class="small" style="margin:.4em 0">' + (bk.days == null ? '你未匯出過備份。' : '你已經 ' + bk.days + ' 日冇匯出備份。') +
+      '資料只存呢部裝置，換機或者清網站資料會冇晒；匯出備份唔包 AI Key，可以自己上載去 Google Drive／OneDrive。唔好清網站資料。</p>' +
+      '<div class="row"><button class="btn small" id="homeExport">⬇ 立即匯出備份</button>' +
+      '<button class="btn ghost small" id="homeSnooze">稍後提醒</button></div></div>';
+  }
   root.innerHTML = html;
+  var he = $('#homeExport', root);
+  if (he) he.onclick = function () { exportBackup(); render(); };
+  var hs = $('#homeSnooze', root);
+  if (hs) hs.onclick = function () {
+    S.settings.backupSnoozeUntil = C.addDays(C.todayStr(), 3); save(); render();
+    toast('好，3 日後再溫和提醒');
+  };
   $$('[data-go]', root).forEach(function (b) {
     b.onclick = function () {
       if (b.dataset.go === 'photo') go('create', { mode: 'photo', capture: true });
@@ -437,7 +482,7 @@ function renderPhotoCreate(body, p) {
   var hasKey = !!activeByok();
   body.innerHTML = '<div class="card">' + taskFormHTML(p) +
     '<h3>影相錄入</h3>' +
-    '<p class="muted">影相要點：光線足、紙張放平、唔好反光、框住成個詞表。</p>' +
+    '<p class="muted">影相要點：☀️ 光線足、📄 紙張放平、🚫 唔好反光、📐 鏡頭同紙面平行、🖼️ 框住成個詞表。影完會喺呢部裝置即時檢查光暗、模糊同歪斜，唔合格會溫和建議重影，但可以照繼續。可以揀多張相合併成一張詞表。</p>' +
     '<div class="card warm" style="margin:10px 0"><strong>公開版 OCR 講明先：</strong>' +
     '呢個公開版冇 Muse AI 後端，唔會扮本機 OCR。影相後有兩個做法：' +
     '<br>1. <strong>自備 AI Key（BYOK）</strong>：逐次勾選同意，先將裁剪圖傳去你自己揀嘅 AI 供應商識別；Key 只存你部裝置。' +
@@ -450,55 +495,164 @@ function renderPhotoCreate(body, p) {
     '<div class="row"><button class="btn" id="takePhoto">📷 拍照</button>' +
     '<button class="btn ghost" id="pickPhoto">🖼️ 相冊選擇</button></div>' +
     '<input type="file" id="photoCam" accept="image/*" capture="environment" class="sr-only">' +
-    '<input type="file" id="photoLib" accept="image/*" class="sr-only">' +
+    '<input type="file" id="photoLib" accept="image/*" multiple class="sr-only">' +
     '<div id="photoStage" style="margin-top:14px"></div></div>';
   bindSubjectSeg(body);
   var gkb = $('#goKeyBtn', body); if (gkb) gkb.onclick = goByokSettings;
   $('#takePhoto', body).onclick = function () { $('#photoCam', body).click(); };
   $('#pickPhoto', body).onclick = function () { $('#photoLib', body).click(); };
   function onFile(e) {
-    var f = e.target.files[0]; if (!f) return;
-    var reader = new FileReader();
-    reader.onload = function () { renderCropStage(body, reader.result); };
-    reader.readAsDataURL(f);
+    var files = Array.prototype.slice.call(e.target.files || []);
+    if (!files.length) return;
+    var urls = [], left = files.length;
+    files.forEach(function (f, i) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        urls[i] = reader.result;
+        if (--left === 0) renderCropStage(body, urls.filter(Boolean));
+      };
+      reader.readAsDataURL(f);
+    });
+    e.target.value = '';
   }
   $('#photoCam', body).onchange = onFile;
   $('#photoLib', body).onchange = onFile;
   if (p.capture) setTimeout(function () { var c = $('#photoCam', body); if (c) c.click(); }, 350);
 }
-function renderCropStage(body, dataUrl) {
+function analyzePhotoQuality(dataUrl) {
+  /* Local-only image checks (nothing uploaded): brightness, contrast,
+     clipped-white glare, blur estimate and a text-line skew estimate. */
+  return new Promise(function (resolve) {
+    var img = new Image();
+    img.onload = function () {
+      try {
+        var W = 320, H = Math.max(1, Math.round(320 * img.naturalHeight / img.naturalWidth));
+        var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+        var ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, W, H);
+        var px = ctx.getImageData(0, 0, W, H).data;
+        var gray = new Float32Array(W * H), sum = 0, clipped = 0;
+        for (var i = 0; i < W * H; i++) {
+          var g = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+          gray[i] = g; sum += g; if (g > 248) clipped++;
+        }
+        var mean = sum / (W * H), varSum = 0;
+        for (i = 0; i < W * H; i++) varSum += (gray[i] - mean) * (gray[i] - mean);
+        var std = Math.sqrt(varSum / (W * H));
+        var lap = [], dark = [];
+        for (var y = 1; y < H - 1; y++) for (var x = 1; x < W - 1; x++) {
+          var idx = y * W + x;
+          lap.push(4 * gray[idx] - gray[idx - 1] - gray[idx + 1] - gray[idx - W] - gray[idx + W]);
+          if (gray[idx] < mean - std * 0.6 && dark.length < 6000) dark.push([x - W / 2, y - H / 2]);
+        }
+        var lapMean = lap.reduce(function (a, b) { return a + b; }, 0) / Math.max(1, lap.length);
+        var lapVar = lap.reduce(function (a, b) { return a + (b - lapMean) * (b - lapMean); }, 0) / Math.max(1, lap.length);
+        var sorted = Array.prototype.slice.call(gray).sort(function (a, b) { return a - b; });
+        var darkCount = 0;
+        for (i = 0; i < W * H; i++) if (gray[i] < 110) darkCount++;
+        var stats = { mean: mean, std: std, clippedPct: clipped / (W * H) * 100, blurVar: lapVar,
+          darkPct: darkCount / (W * H) * 100,
+          p1: sorted[Math.floor(sorted.length * 0.01)], p95: sorted[Math.floor(sorted.length * 0.95)] };
+        resolve({ stats: stats, verdict: C.imageQualityVerdict(stats), skew: C.estimateSkewAngle(dark) });
+      } catch (e) { resolve(null); }
+    };
+    img.onerror = function () { resolve(null); };
+    img.src = dataUrl;
+  });
+}
+function renderCropStage(body, dataUrls) {
   var stage = $('#photoStage', body);
-  var rotation = 0, enhance = false;
+  var photos = (Array.isArray(dataUrls) ? dataUrls : [dataUrls]).map(function (u) {
+    return { dataUrl: u, croppedUrl: null, rotation: 0, fine: 0, enhance: false,
+      quality: null, skew: null, box: { x: 0.06, y: 0.12, w: 0.88, h: 0.62 } };
+  });
+  var cur = 0;
+  var proof = []; // {text, confidence, source, bbox}
   stage.innerHTML =
-    '<h3>裁剪範圍</h3><p class="muted small">拖動金框揀默書範圍，拉右下角圓掣改大小。</p>' +
+    '<h3>裁剪同檢查相片</h3>' +
+    '<p class="muted small">影相要點：光線足、紙張放平、唔好反光、鏡頭同紙面平行、框住成個詞表。可以加多張相合併成一張詞表，逐張識別再合併去重。</p>' +
+    '<div class="row" id="photoTabs"></div>' +
+    '<div id="qualityBox" class="small" style="margin:8px 0"></div>' +
     '<div class="crop-wrap" id="cropWrap"><img id="cropImg" alt="默書相片預覽">' +
     '<div class="crop-box" id="cropBox"><div class="crop-handle" id="cropHandle"></div></div></div>' +
+    '<p class="muted small">拖動金框揀默書範圍，拉右下角大圓掣改大小。</p>' +
     '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="rotBtn">🔄 旋轉 90°</button>' +
-    '<button class="btn ghost small" id="enhBtn">✨ 增強對比</button></div>' +
+    '<button class="btn ghost small" id="enhBtn">✨ 增強對比</button>' +
+    '<button class="btn ghost small" id="addPhotoBtn">＋ 加多張相</button>' +
+    '<button class="btn ghost small" id="delPhotoBtn">刪除呢張</button></div>' +
+    '<input type="file" id="morePhotos" accept="image/*" multiple class="sr-only">' +
+    '<label class="flabel">手動扶正（相片歪咗就拉）<span id="fineVal">0°</span></label>' +
+    '<input type="range" id="fineAngle" min="-15" max="15" step="0.5" value="0" style="width:100%;min-height:44px">' +
+    '<div id="skewBox" class="small"></div>' +
     '<label class="flabel">識別語言</label><div class="seg" id="ocrLang">' +
     '<button data-l="zh" class="on">中文</button><button data-l="en">英文</button>' +
     '<button data-l="mix">中英混合</button><button data-l="py">拼音</button></div>' +
     '<div class="checkrow"><input type="checkbox" id="ocrConsent" style="width:28px;height:28px">' +
     '<div class="grow"><strong>我同意將裁剪圖傳去我設定嘅 AI 供應商識別</strong>' +
-    '<div class="muted small">只傳今次裁剪圖去你設定嘅供應商（例如 Agnes AI）；供應商點處理相片跟返佢嘅私隱政策。唔好傳私人或者兒童敏感資料相片，只傳詞表相。唔同意就用下面手動入詞，唔會傳相。</div></div></div>' +
+    '<div class="muted small">只傳今次裁剪圖去你設定嘅供應商（例如 Agnes AI）；供應商點處理相片跟返佢嘅私隱政策。唔好傳私人或者兒童敏感資料相片，只傳詞表相。唔同意就用下面手動入詞，唔會傳相。相片檢查（光暗、模糊、歪斜估計）喺呢部裝置做，唔會上傳。</div></div></div>' +
     '<button class="btn block" id="ocrBtn">用自備 AI Key 識別</button>' +
     '<div id="ocrStatus" class="muted" style="margin:10px 0"></div>' +
-    '<h3>校對清單</h3><p class="muted small">識別結果或者手動輸入，逐詞改好、刪走唔要嘅，先建立任務。低信心詞會黃色標示要你核對。</p>' +
+    '<h3>校對清單</h3><p class="muted small">識別結果或者手動輸入，逐詞改好、刪走唔要嘅，先建立任務。低信心詞黃色標示要你核對；疑似錯字建議要你撳「用建議」先會改，唔會自動改答案。撳「睇相」對照原相。</p>' +
     '<div id="proofList"></div>' +
     '<div class="row"><input type="text" id="proofAdd" placeholder="加一個詞彙／句子" style="flex:2">' +
     '<button class="btn ghost noflex" id="proofAddBtn">加入</button></div>' +
     '<button class="btn block" id="proofSave" style="margin-top:14px">確認清單，建立任務</button>';
   var img = $('#cropImg', stage), wrap = $('#cropWrap', stage), box = $('#cropBox', stage);
-  var proof = []; // {text, confidence}
-  function setBox(x, y, w, h) {
-    box.style.left = x + 'px'; box.style.top = y + 'px'; box.style.width = w + 'px'; box.style.height = h + 'px';
+  function photo() { return photos[cur]; }
+  function applyTransform() {
+    var p = photo();
+    img.style.transform = 'rotate(' + (p.rotation + p.fine) + 'deg)';
+    img.style.filter = p.enhance ? 'grayscale(1) contrast(1.45) brightness(1.08)' : '';
+    $('#fineAngle', stage).value = p.fine;
+    $('#fineVal', stage).textContent = ' ' + p.fine + '°';
+    $('#enhBtn', stage).textContent = p.enhance ? '✨ 增強對比（開）' : '✨ 增強對比';
   }
-  img.onload = function () {
-    var W = wrap.clientWidth, H = img.clientHeight;
-    setBox(W * 0.06, H * 0.12, W * 0.88, H * 0.62);
-  };
-  img.src = dataUrl;
-  // drag / resize (pointer events, big handle)
+  function setBoxPx(x, y, w, h) {
+    box.style.left = x + 'px'; box.style.top = y + 'px'; box.style.width = w + 'px'; box.style.height = h + 'px';
+    var W = wrap.clientWidth || 1, H = img.clientHeight || 1;
+    photo().box = { x: x / W, y: y / H, w: w / W, h: h / H };
+  }
+  function restoreBox() {
+    var W = wrap.clientWidth, H = img.clientHeight, b = photo().box;
+    box.style.left = (b.x * W) + 'px'; box.style.top = (b.y * H) + 'px';
+    box.style.width = (b.w * W) + 'px'; box.style.height = (b.h * H) + 'px';
+  }
+  function renderTabs() {
+    $('#photoTabs', stage).innerHTML = photos.map(function (p, i) {
+      return '<button class="btn ' + (i === cur ? '' : 'ghost') + ' small" data-photo-tab="' + i + '">第 ' + (i + 1) + ' 張</button>';
+    }).join('') + '<span class="muted small noflex">共 ' + photos.length + ' 張</span>';
+    $$('[data-photo-tab]', stage).forEach(function (b) {
+      b.onclick = function () { cur = +b.dataset.photoTab; showPhoto(); };
+    });
+  }
+  function renderQuality() {
+    var p = photo(), q = $('#qualityBox', stage), sk = $('#skewBox', stage);
+    if (!p.quality) { q.textContent = '🔎 本機檢查緊相片光暗同清晰度…'; sk.innerHTML = ''; return; }
+    var v = p.quality;
+    q.innerHTML = v.ok
+      ? '<span class="badge teal">✅ 相片檢查合格</span> 光暗同清晰度可以，裁好範圍就識別得。'
+      : '<span class="badge">⚠️ 相片可能影響識別</span> ' + esc(v.issues.join('；')) +
+        '。建議重影一張清楚啲，或者照繼續識別，校對時逐詞核對。';
+    if (p.skew != null && Math.abs(p.skew) >= 2) {
+      var fix = Math.round(-p.skew * 2) / 2;
+      sk.innerHTML = '📐 估計文字歪咗約 ' + Math.abs(p.skew) + '°（本機估計，唔保證準）。' +
+        '<button class="btn ghost small" id="skewFix" style="min-height:44px">套用扶正 ' + fix + '°</button> 或者自己拉上面滑桿。';
+      $('#skewFix', stage).onclick = function () { photo().fine = fix; applyTransform(); toast('已扶正 ' + fix + '°，唔啱可以拉滑桿微調'); };
+    } else sk.innerHTML = '';
+  }
+  function showPhoto() {
+    renderTabs();
+    img.onload = function () { restoreBox(); };
+    img.src = photo().dataUrl;
+    applyTransform(); renderQuality();
+    if (!photo().quality) {
+      var idx = cur;
+      analyzePhotoQuality(photo().dataUrl).then(function (res) {
+        if (res) { photos[idx].quality = res.verdict; photos[idx].skew = res.skew; }
+        else photos[idx].quality = { ok: true, issues: [] };
+        if (idx === cur) renderQuality();
+      });
+    }
+  }
   var drag = null;
   box.addEventListener('pointerdown', function (e) {
     var isHandle = e.target.id === 'cropHandle';
@@ -511,25 +665,65 @@ function renderCropStage(body, dataUrl) {
     var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     var W = wrap.clientWidth, H = img.clientHeight;
     if (drag.mode === 'move') {
-      setBox(Math.max(0, Math.min(W - drag.w, drag.l + dx)), Math.max(0, Math.min(H - drag.h, drag.t + dy)), drag.w, drag.h);
+      setBoxPx(Math.max(0, Math.min(W - drag.w, drag.l + dx)), Math.max(0, Math.min(H - drag.h, drag.t + dy)), drag.w, drag.h);
     } else {
-      setBox(drag.l, drag.t, Math.max(60, Math.min(W - drag.l, drag.w + dx)), Math.max(50, Math.min(H - drag.t, drag.h + dy)));
+      setBoxPx(drag.l, drag.t, Math.max(60, Math.min(W - drag.l, drag.w + dx)), Math.max(50, Math.min(H - drag.t, drag.h + dy)));
     }
   });
   box.addEventListener('pointerup', function () { drag = null; });
   $('#rotBtn', stage).onclick = function () {
-    rotation = (rotation + 90) % 360;
-    img.style.transform = 'rotate(' + rotation + 'deg)';
-    toast('已旋轉 ' + rotation + '°（識別時會按呢個方向裁剪）');
+    photo().rotation = (photo().rotation + 90) % 360; applyTransform();
+    toast('已旋轉 ' + photo().rotation + '°（識別時會按呢個方向裁剪）');
   };
   $('#enhBtn', stage).onclick = function () {
-    enhance = !enhance;
-    img.style.filter = enhance ? 'grayscale(1) contrast(1.45) brightness(1.08)' : '';
-    toast(enhance ? '增強對比開' : '增強對比關');
+    photo().enhance = !photo().enhance; applyTransform();
+    toast(photo().enhance ? '增強對比開' : '增強對比關');
+  };
+  $('#fineAngle', stage).oninput = function () { photo().fine = +this.value; applyTransform(); };
+  $('#addPhotoBtn', stage).onclick = function () { $('#morePhotos', stage).click(); };
+  $('#morePhotos', stage).onchange = function (e) {
+    var files = Array.prototype.slice.call(e.target.files || []);
+    if (!files.length) return;
+    var firstNew = photos.length, left = files.length;
+    files.forEach(function (f) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        photos.push({ dataUrl: reader.result, croppedUrl: null, rotation: 0, fine: 0, enhance: false,
+          quality: null, skew: null, box: { x: 0.06, y: 0.12, w: 0.88, h: 0.62 } });
+        if (--left === 0) { cur = firstNew; showPhoto(); toast('已加入相片，而家共 ' + photos.length + ' 張'); }
+      };
+      reader.readAsDataURL(f);
+    });
+    e.target.value = '';
+  };
+  $('#delPhotoBtn', stage).onclick = function () {
+    if (photos.length <= 1) { toast('最少留一張相'); return; }
+    photos.splice(cur, 1); cur = Math.max(0, cur - 1); showPhoto();
   };
   $$('#ocrLang button', stage).forEach(function (b) {
     b.onclick = function () { $$('#ocrLang button', stage).forEach(function (x) { x.classList.remove('on'); }); b.classList.add('on'); };
   });
+  function showProofPhoto(it) {
+    var p = photos[it.source || 0] || photos[0];
+    var src = p.croppedUrl || p.dataUrl;
+    var hasBox = p.croppedUrl && it.bbox && it.bbox.length === 4 &&
+      it.bbox.every(function (n) { return typeof n === 'number' && n >= 0 && n <= 1; }) && it.bbox[2] > 0 && it.bbox[3] > 0;
+    var m = modal('<h2>對照相片</h2><p class="muted small">詞彙：「' + esc(it.text) + '」· 來自第 ' + ((it.source || 0) + 1) + ' 張相' +
+      (hasBox ? '，金框係 AI 標示嘅位置，唔保證準。' : '。AI 冇俾可靠座標，成張相俾你對照，唔會假標位置。') + '</p>' +
+      '<div style="position:relative;overflow:auto;max-height:62vh"><div id="zoomWrap" style="position:relative;transform-origin:0 0">' +
+      '<img src="' + src + '" alt="詞表相片" style="display:block;width:100%">' +
+      (hasBox ? '<div style="position:absolute;border:3px solid #e8a33d;background:rgba(246,196,83,.25);left:' + (it.bbox[0] * 100) +
+        '%;top:' + (it.bbox[1] * 100) + '%;width:' + (it.bbox[2] * 100) + '%;height:' + (it.bbox[3] * 100) + '%"></div>' : '') +
+      '</div></div>' +
+      '<div class="row" style="margin-top:12px"><button class="btn ghost small" id="zoomBtn">🔍 放大／縮小</button>' +
+      '<button class="btn small" id="zoomClose">關閉</button></div>');
+    var zoomed = false;
+    $('#zoomBtn', m).onclick = function () {
+      zoomed = !zoomed;
+      $('#zoomWrap', m).style.transform = zoomed ? 'scale(2)' : '';
+    };
+    $('#zoomClose', m).onclick = closeModal;
+  }
   function renderProof() {
     var list = $('#proofList', stage);
     if (!proof.length) { list.innerHTML = '<p class="muted">清單係空嘅。用 AI 識別，或者喺下面手動加詞。</p>'; return; }
@@ -539,45 +733,53 @@ function renderCropStage(body, dataUrl) {
       return '<div class="list-item" style="' + (low ? 'background:#fff6d8;border-color:#e8c95a' : '') + '">' +
         '<span class="badge ' + (low ? '' : 'teal') + ' noflex">' + (i + 1) + '</span>' +
         '<div class="grow"><input type="text" data-proof="' + i + '" value="' + esc(it.text) + '" style="min-height:48px">' +
-        (it.confidence != null ? '<div class="small ' + (low ? '' : 'muted') + '">信心 ' + Math.round(it.confidence * 100) + '%' + (low ? ' · 請核對' : '') + '</div>' : '') +
-        (sugg ? '<div class="small">疑似「' + esc(sugg) + '」？<button class="btn ghost small" data-sugg="' + i + '" style="min-height:38px">用建議</button></div>' : '') +
-        '</div><button class="icon-btn" data-delproof="' + i + '" aria-label="刪除">🗑️</button></div>';
+        '<div class="small muted">' + (photos.length > 1 ? '來自第 ' + ((it.source || 0) + 1) + ' 張相 · ' : '') +
+        (it.confidence != null ? '信心 ' + Math.round(it.confidence * 100) + '%' + (low ? ' · 請核對' : '') : '手動加入') + '</div>' +
+        (sugg ? '<div class="small">疑似「' + esc(sugg) + '」？<button class="btn ghost small" data-sugg="' + i + '" style="min-height:44px">用建議</button></div>' : '') +
+        '</div><div class="noflex"><button class="icon-btn" data-viewproof="' + i + '" aria-label="睇相">🖼️</button>' +
+        '<button class="icon-btn" data-delproof="' + i + '" aria-label="刪除">🗑️</button></div></div>';
     }).join('');
     $$('[data-proof]', list).forEach(function (inp) { inp.oninput = function () { proof[+inp.dataset.proof].text = inp.value; }; });
     $$('[data-delproof]', list).forEach(function (b) { b.onclick = function () { proof.splice(+b.dataset.delproof, 1); renderProof(); }; });
     $$('[data-sugg]', list).forEach(function (b) {
       b.onclick = function () { proof[+b.dataset.sugg].text = suggestionFor(proof[+b.dataset.sugg].text); renderProof(); };
     });
+    $$('[data-viewproof]', list).forEach(function (b) {
+      b.onclick = function () { showProofPhoto(proof[+b.dataset.viewproof]); };
+    });
   }
   renderProof();
   $('#proofAddBtn', stage).onclick = function () {
     var v = $('#proofAdd', stage).value.trim(); if (!v) return;
-    C.parseWords(v).forEach(function (w) { proof.push({ text: w, confidence: null }); });
+    C.parseWords(v).forEach(function (w) { proof.push({ text: w, confidence: null, source: cur }); });
     $('#proofAdd', stage).value = ''; renderProof();
   };
-  function croppedDataUrl() {
+  function croppedDataUrl(p) {
     return new Promise(function (resolve) {
       var src = new Image();
       src.onload = function () {
-        var scaleX = src.naturalWidth / wrap.clientWidth;
-        var scaleY = src.naturalHeight / img.clientHeight;
-        var sx = box.offsetLeft * scaleX, sy = box.offsetTop * scaleY;
-        var sw = box.offsetWidth * scaleX, sh = box.offsetHeight * scaleY;
+        var sx = p.box.x * src.naturalWidth, sy = p.box.y * src.naturalHeight;
+        var sw = p.box.w * src.naturalWidth, sh = p.box.h * src.naturalHeight;
+        var total = p.rotation + p.fine;
+        var rot90 = Math.abs(p.rotation % 180) === 90;
+        var scale = Math.min(1, 1600 / Math.max(rot90 ? sh : sw, rot90 ? sw : sh));
         var canvas = document.createElement('canvas');
-        var rot = rotation % 180 !== 0;
-        canvas.width = Math.max(1, Math.round(Math.min(rot ? sh : sw, 1600))); canvas.height = Math.max(1, Math.round(Math.min(rot ? sw : sh, 1600)));
+        canvas.width = Math.max(1, Math.round((rot90 ? sh : sw) * scale));
+        canvas.height = Math.max(1, Math.round((rot90 ? sw : sh) * scale));
         var ctx = canvas.getContext('2d');
-        if (enhance) ctx.filter = 'grayscale(1) contrast(1.45) brightness(1.08)';
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        if (p.enhance) ctx.filter = 'grayscale(1) contrast(1.45) brightness(1.08)';
         ctx.translate(canvas.width / 2, canvas.height / 2);
-        ctx.rotate(rotation * Math.PI / 180);
-        ctx.drawImage(src, sx, sy, sw, sh, -sw / 2 * (canvas.width / (rot ? sh : sw)), -sh / 2 * (canvas.height / (rot ? sw : sh)),
-          sw * (canvas.width / (rot ? sh : sw)), sh * (canvas.height / (rot ? sw : sh)));
-        resolve(canvas.toDataURL('image/jpeg', 0.88));
+        ctx.rotate(total * Math.PI / 180);
+        ctx.drawImage(src, sx, sy, sw, sh, -sw * scale / 2, -sh * scale / 2, sw * scale, sh * scale);
+        var url = canvas.toDataURL('image/jpeg', 0.88);
+        p.croppedUrl = url;
+        resolve(url);
       };
-      src.src = dataUrl;
+      src.src = p.dataUrl;
     });
   }
-  $('#ocrBtn', stage).onclick = function () {
+  function runOCR() {
     var status = $('#ocrStatus', stage);
     var btn = $('#ocrBtn', stage);
     var keyCfg = activeByok();
@@ -594,29 +796,57 @@ function renderCropStage(body, dataUrl) {
     }
     var lang = $('.seg button.on', stage).dataset.l;
     btn.disabled = true;
-    status.textContent = '⏳ 第 1 步：裁剪緊相片…';
-    croppedDataUrl().then(function (cropped) {
-      status.textContent = '⏳ 第 2 步：傳去 ' + (keyCfg.name || 'AI 供應商') + ' 識別中，通常幾秒至半分鐘，請留喺呢頁…';
-      return byokVision(keyCfg,
-        'Extract dictation vocabulary from this image. Language mode: ' + lang +
-        '. Remove numbering, headings, dates, percentages and instructions. ' +
-        'Reply ONLY JSON: {"items":[{"text":"...","confidence":0.0}]} with confidence 0-1 per item. ' +
-        'Keep Traditional Chinese characters as printed; keep English words lowercase.',
-        cropped);
-    }).then(function (txt) {
-      btn.disabled = false;
-      var parsed = parseAIJson(txt);
-      if (!parsed || !parsed.items || !parsed.items.length) throw new Error('AI 有回覆但搵唔到詞彙清單。可能係相片太矇或者框錯範圍，請重新影／裁剪再試，或者手動入詞。');
-      proof = parsed.items.map(function (it) { return { text: String(it.text || ''), confidence: typeof it.confidence === 'number' ? it.confidence : null }; })
-        .filter(function (it) { return it.text.trim(); });
-      renderProof();
-      status.textContent = '✅ 識別完成 ' + proof.length + ' 項，請逐詞校對先建立任務。相片唔會保存喺呢個 App。';
-    }).catch(function (err) {
-      btn.disabled = false;
-      status.innerHTML = '❌ 識別失敗：' + esc(err.message || err) +
-        '<br>可以撳多次「用自備 AI Key 識別」重試、重新影／裁剪，或者喺下面校對清單手動入詞。';
+    var all = [], errors = [];
+    var chain = Promise.resolve();
+    photos.forEach(function (p, pi) {
+      chain = chain.then(function () {
+        status.textContent = '⏳ 第 ' + (pi + 1) + '／' + photos.length + ' 張：裁剪緊相片…';
+        return croppedDataUrl(p);
+      }).then(function (cropped) {
+        status.textContent = '⏳ 第 ' + (pi + 1) + '／' + photos.length + ' 張：傳去 ' +
+          (keyCfg.name || 'AI 供應商') + ' 識別中，通常幾秒至半分鐘，請留喺呢頁…';
+        return byokVision(keyCfg,
+          'Extract dictation vocabulary from this image. Language mode: ' + lang +
+          '. Remove numbering, headings, dates, percentages and instructions. ' +
+          'Reply ONLY JSON: {"items":[{"text":"...","confidence":0.0,"bbox":[x,y,w,h]}]} ' +
+          'with confidence 0-1 per item and bbox as fractions of image width/height (omit bbox if unsure). ' +
+          'Keep Traditional Chinese characters as printed; keep English words lowercase.',
+          cropped);
+      }).then(function (txt) {
+        var parsed = parseAIJson(txt);
+        if (!parsed || !parsed.items || !parsed.items.length) {
+          errors.push('第 ' + (pi + 1) + ' 張搵唔到詞彙清單，可能太矇或者框錯範圍');
+          return;
+        }
+        parsed.items.forEach(function (it) {
+          if (String(it.text || '').trim()) all.push({ text: String(it.text).trim(),
+            confidence: typeof it.confidence === 'number' ? it.confidence : null,
+            bbox: Array.isArray(it.bbox) ? it.bbox : null, source: pi });
+        });
+      }).catch(function (err) {
+        errors.push('第 ' + (pi + 1) + ' 張：' + (err.message || err));
+      });
     });
-  };
+    chain.then(function () {
+      btn.disabled = false;
+      if (all.length) {
+        proof = C.mergeProofItems(all);
+        renderProof();
+        status.innerHTML = '✅ 識別完成，合併去重後 ' + proof.length + ' 項，請逐詞校對先建立任務。相片唔會保存喺呢個 App。' +
+          (errors.length ? '<br>⚠️ 有相未識別到：' + esc(errors.join('；')) : '');
+      } else {
+        status.innerHTML = '❌ 識別失敗：' + esc(errors.join('；') || '搵唔到詞彙') +
+          '<br>可以換增強模式重試、重新影／裁剪，或者喺下面校對清單手動入詞。' +
+          '<br><button class="btn small" id="ocrRetryEnh" style="min-height:48px;margin-top:8px">✨ 換增強模式重試</button>';
+        var rb = $('#ocrRetryEnh', stage);
+        if (rb) rb.onclick = function () {
+          photos.forEach(function (p) { p.enhance = true; });
+          applyTransform(); runOCR();
+        };
+      }
+    });
+  }
+  $('#ocrBtn', stage).onclick = runOCR;
   $('#proofSave', stage).onclick = function () {
     var words = proof.map(function (it) { return it.text.trim(); }).filter(Boolean);
     if (!words.length) { toast('清單係空嘅，請先加詞'); return; }
@@ -625,19 +855,43 @@ function renderCropStage(body, dataUrl) {
     if (lowLeft) confirmBox('仲有低信心詞', '有 ' + lowLeft + ' 個低信心詞未必啱，建議核對晒先。仍然建立任務？', '仍然建立').then(function (ok) { if (ok) doSave(); });
     else doSave();
   };
+  showPhoto();
 }
+
 function suggestionFor(text) {
   text = String(text || '').trim();
-  var simp = { '温': '溫', '团': '團', '乐': '樂', '学': '學', '习': '習', '认': '認', '真': '真', '报': '報' };
+  var simp = { '温':'溫','团':'團','乐':'樂','学':'學','习':'習','认':'認','报':'報','国':'國','语':'語',
+    '汉':'漢','读':'讀','写':'寫','听':'聽','说':'說','爱':'愛','欢':'歡','庆':'慶','节':'節','历':'歷',
+    '书':'書','笔':'筆','纸':'紙','门':'門','开':'開','关':'關','时':'時','间':'間','长':'長','马':'馬',
+    '鸟':'鳥','鱼':'魚','龙':'龍','云':'雲','风':'風','电':'電','车':'車','飞':'飛','机':'機','话':'話' };
   if (text === '報樂') return '快樂';
   var converted = text.split('').map(function (ch) { return simp[ch] || ch; }).join('');
   if (converted !== text && ZH_MAP[converted]) return converted;
+  /* Common shape-similar confusions: only suggest when the result is a
+     known word, and only apply when the user taps the suggestion. */
+  var shape = { '未':'末','末':'未','己':'已','已':'己','入':'人','人':'入','太':'大','目':'日','日':'目',
+    '玉':'王','王':'玉','土':'士','士':'土','千':'干','牛':'午','午':'牛','睛':'晴','晴':'睛','渴':'喝',
+    '喝':'渴','辨':'辯','辯':'辨','燥':'躁','躁':'燥','侯':'候','候':'侯','即':'既','既':'即' };
+  for (var i = 0; i < text.length; i++) {
+    if (shape[text[i]]) {
+      var cand = text.slice(0, i) + shape[text[i]] + text.slice(i + 1);
+      if (ZH_MAP[cand]) return cand;
+    }
+  }
   if (C.isEnglish(text) && !EN_MAP[text.toLowerCase()]) {
-    var fixed = text.toLowerCase().replace(/^i(?=[a-z])/, 'l');
-    if (EN_MAP[fixed]) return fixed;
+    var lower = text.toLowerCase();
+    var fixes = [
+      lower.replace(/^i(?=[a-z])/, 'l'),
+      lower.replace(/rn/g, 'm'),
+      lower.replace(/vv/g, 'w'),
+      lower.replace(/0/g, 'o'),
+      lower.replace(/1/g, 'l'),
+      lower.replace(/cl/g, 'd')
+    ];
+    for (i = 0; i < fixes.length; i++) if (EN_MAP[fixes[i]]) return fixes[i];
     var best = null, bestD = 3;
     Object.keys(EN_MAP).forEach(function (w) {
-      var d = levenshtein(text.toLowerCase(), w);
+      var d = levenshtein(lower, w);
       if (d < bestD) { bestD = d; best = w; }
     });
     if (best && bestD <= 2) return best;
@@ -755,6 +1009,14 @@ function goByokSettings() {
   }, 80);
 }
 
+function exportBackup() {
+  var data = C.stripSecrets(S);
+  downloadFile('dictation-wordbook-backup-' + C.todayStr() + '.json', JSON.stringify(data, null, 2), 'application/json');
+  S.settings.lastBackupAt = C.todayStr();
+  S.settings.backupSnoozeUntil = null;
+  save();
+  toast('備份已下載（唔包 AI Key）');
+}
 /* ----- task detail ----- */
 VIEWS.task = function (root, p) {
   var task = taskById(p.id);
@@ -934,7 +1196,7 @@ VIEWS.recognize = function (root, p) {
     } else if (mode === 'stroke') {
       html += '<div class="tian"><canvas id="strokeCanvas" width="600" height="600"></canvas></div>' +
         '<p style="text-align:center" class="muted">' + (strokes ? '共 ' + strokes.length + ' 筆 · ' + readingLine(item)
-          : '「' + esc(ch) + '」筆順資料未收錄（公開版收錄 190 個常用字），可以去「跟寫描寫」練習，唔會亂估筆順。') + '</p>' +
+          : '「' + esc(ch) + '」筆順資料未收錄（公開版收錄 ' + Object.keys(window.STROKES || {}).length + ' 個常用字），可以去「跟寫描寫」練習，唔會亂估筆順。') + '</p>' +
         (strokes ? '<div class="row"><button class="btn ghost small" id="strokePrev">‹ 上一筆</button>' +
           '<button class="btn teal small" id="strokePlay">▶ 播放筆順</button>' +
           '<button class="btn ghost small" id="strokeNext">下一筆 ›</button></div>' +
@@ -1342,7 +1604,7 @@ VIEWS.dictate = function (root, p) {
   var items = task.items.filter(function (i) { return i.selected !== false; });
   if (S.settings.order === 'random') items = C.shuffle(items);
   if (!items.length) { root.innerHTML = backBtn() + '<p>未有已選詞彙。</p>'; bindBack(root); return; }
-  var idx = 0, results = [], paused = false, timer = null, cancelled = false;
+  var idx = 0, results = [], paused = false, timer = null, cancelled = false, parentRead = false;
   function clearTimer() { if (timer) { clearInterval(timer); timer = null; } }
   function waitSec(sec, onTick) {
     return new Promise(function (resolve) {
@@ -1395,13 +1657,17 @@ VIEWS.dictate = function (root, p) {
     var rep = 0;
     function listenPhase() {
       rep++;
-      drawShell('<h3 style="text-align:center">留心聆聽</h3><p style="text-align:center"><span class="badge teal">第 ' + rep + ' 次</span></p>' +
+      drawShell('<h3 style="text-align:center">' + (parentRead ? '請家長讀出呢題' : '留心聆聽') + '</h3>' +
+        (parentRead ? '<div class="card warm" style="text-align:center"><div class="muted small">家長專用，唔好俾小朋友睇</div>' +
+          '<div class="bigword">' + esc(item.text) + '</div><div class="muted">' + readingLine(item) + '</div></div>' : '') +
+        '<p style="text-align:center"><span class="badge teal">第 ' + rep + ' 次</span></p>' +
         '<div id="dRing">' + ringHTML(3, 3, '秒') + '</div>' +
         '<div class="wave"><i></i><i style="animation-delay:.15s"></i><i style="animation-delay:.3s"></i><i style="animation-delay:.45s"></i><i style="animation-delay:.6s"></i></div>' +
         '<p style="text-align:center"><strong>請先聆聽</strong><br><span class="muted">詞彙共讀 ' + repeats + ' 次 ' +
         Array.from({ length: repeats }, function (_, i) { return i < rep ? '●' : '○'; }).join(' ') + '</span></p>');
       var lang = langForItem(item, task.subject);
       var speakOnce = function () {
+        if (parentRead) return new Promise(function (res) { setTimeout(res, 3000); });
         if (S.settings.voiceLang === 'both' && item.kind !== 'en' && task.subject !== 'en') {
           return speak(readText, 'putonghua').then(function () { return speak(readText, 'yue'); });
         }
@@ -1478,6 +1744,33 @@ VIEWS.dictate = function (root, p) {
     addStars(5 + right, '默書完成');
     save();
     go('score', { taskId: task.id, results: results, score: score });
+  }
+  var neededLangs = [];
+  items.forEach(function (it) {
+    if (it.kind === 'en' || task.subject === 'en') { if (neededLangs.indexOf('en') < 0) neededLangs.push('en'); }
+    else if (S.settings.voiceLang === 'both') {
+      ['putonghua', 'yue'].forEach(function (l) { if (neededLangs.indexOf(l) < 0) neededLangs.push(l); });
+    } else {
+      var l = langForItem(it, task.subject);
+      if (neededLangs.indexOf(l) < 0) neededLangs.push(l);
+    }
+  });
+  var missing = missingVoiceLangs(neededLangs);
+  if (missing.length) {
+    root.innerHTML = backBtn() + '<h2>開波前聲音檢查</h2><div class="card warm">' +
+      '<p>⚠️ 呢部裝置未偵測到<strong>' + esc(missing.map(voiceLangLabel).join('、')) + '</strong>聲。' +
+      '為免用錯語言聲扮啱，唔會照播。你可以：</p>' +
+      '<p class="small">1️⃣ 去「我的 → 語音同默書規則」睇聲音檢查，按提示喺系統設定加返語音；<br>' +
+      '2️⃣ 家長讀題模式：題目只俾家長睇，由家長讀出；<br>3️⃣ 返回任務，遲啲再默。</p>' +
+      '<button class="btn block" id="preVoice">🔊 去聲音檢查</button>' +
+      '<button class="btn teal block" id="preParent" style="margin-top:10px">👨‍👩‍👧 家長讀題開始</button>' +
+      '<button class="btn ghost block" id="preBack" style="margin-top:10px">返回任務</button></div>';
+    bindBack(root, 'task');
+    var pbb = $('[data-act=back]', root); if (pbb) pbb.onclick = function () { go('task', { id: task.id }); };
+    $('#preVoice', root).onclick = function () { go('me'); };
+    $('#preParent', root).onclick = function () { parentRead = true; runItem(); };
+    $('#preBack', root).onclick = function () { go('task', { id: task.id }); };
+    return;
   }
   runItem();
 };
@@ -2079,7 +2372,9 @@ VIEWS.me = function (root) {
     '費用同額度跟你揀嘅供應商，申請前請核實收費，唔好俾人推付費升級。冇 Key 時手動入詞同人手改卷照用。</p>' +
     '<div id="byokList"></div><button class="btn ghost block" id="addByok">＋ 加 AI Key</button></div>' +
     '<div class="card"><h3 style="margin-top:0">' + esc(t('backup')) + '</h3>' +
-    '<p class="muted small">資料只存呢部裝置。匯出備份檔自己保管；亦可下載後上載去你自己嘅 Google Drive／OneDrive（用你自己帳戶登入，唔經我哋伺服器，唔使俾密碼）。</p>' +
+    '<p class="muted small">資料只存呢部裝置。匯出備份檔自己保管；亦可下載後上載去你自己嘅 Google Drive／OneDrive（用你自己帳戶登入，唔經我哋伺服器，唔使俾密碼）。' +
+    (st.lastBackupAt ? '上次匯出備份：' + esc(fmtDate(st.lastBackupAt)) + '。' : '未匯出過備份，建議而家匯出一次。') +
+    '超過 14 日冇備份，首頁會溫和提醒，可以稍後提醒，唔會遮住功能。唔好清網站資料，會整走本機記錄同 AI Key。</p>' +
     '<div class="row"><button class="btn small" id="exportBtn">⬇ 匯出備份</button>' +
     '<button class="btn ghost small" id="importBtn">⬆ 匯入備份</button></div>' +
     '<input type="file" id="importFile" accept=".json,application/json" class="sr-only">' +
@@ -2097,7 +2392,7 @@ VIEWS.me = function (root) {
     '<p class="muted small">公開 WebApp 版：唔使登入、冇廣告、免費 MIT 開源。詞書、任務、進度、錯題、設定只存你部裝置本機，' +
     '唔上傳、冇雲端同步；換機或清瀏覽器資料會冇咗，要匯出備份。影相 OCR／改手寫只會喺你逐次同意後，' +
     '將相傳去你自己設定嘅 AI 供應商；唔同意就唔傳。首次開啟需要網絡，之後基本版面離線可用（唔係 100% 離線：AI 功能要網絡）。</p>' +
-    '<p class="muted small">版本 v' + VERSION + ' · 筆順資料收錄 190 個常用字（Make Me a Hanzi，Arphic 授權）· QR 函式庫 MIT／Apache-2.0</p>' +
+    '<p class="muted small">版本 v' + VERSION + ' · 筆順資料收錄 ' + Object.keys(window.STROKES || {}).length + ' 個常用字（Make Me a Hanzi，Arphic 授權）· QR 函式庫 MIT／Apache-2.0</p>' +
     '<div class="row" style="margin-top:10px"><button class="btn teal small" id="checkUpdate">🔄 檢查／強制更新</button></div>' +
     '<p class="muted small">睇唔到新版就撳上面：只清程式快取再重新載入，唔會刪你嘅詞書、進度同 AI Key。唔好清網站資料，嗰樣會整走本機記錄同 Key。</p>' +
     '<div class="row"><button class="btn ghost small" id="delDemo">刪除示範資料</button>' +
@@ -2121,9 +2416,32 @@ VIEWS.me = function (root) {
   segBind('dictModeSeg', 'd', function (v) { st.dictMode = v; save(); });
   $('#lowStim', root).onchange = function () { st.lowStim = this.checked; save(); applyPrefs(); };
   function showVoiceCheck() {
-    $('#voiceCheck', root).innerHTML = '聲音檢查：' + voiceReport().map(function (r) {
-      return r.label + ' ' + (r.voice ? '✅ ' + esc(r.voice) : '⚠️ 未偵測到專用聲，會用裝置預設聲，請檢查靜音同音量');
-    }).join('<br>');
+    var box = $('#voiceCheck', root);
+    if (!box) return;
+    box.innerHTML = '<strong style="color:var(--brown)">聲音檢查（一眼睇明）</strong>' +
+      voiceReport().map(function (r) {
+        if (!r.voices.length) {
+          return '<div class="card warm" style="margin:8px 0;padding:10px 12px">' +
+            '<strong>' + esc(r.label) + '</strong> ⚠️ 未偵測到' + esc(r.label) + '聲' +
+            '<div class="small">唔會用其他語言聲扮' + esc(r.label) + '。點加返：iPhone／iPad 去「設定 → 輔助使用 → 朗讀內容 → 語音」下載' + esc(r.label) +
+            '語音；Android 去「設定 → 文字轉語音」安裝／揀啱語言；電腦去系統語音設定加語言包。加完返嚟重新整理呢頁再檢查。默書開波前都會自動檢查，冇聲會先提示，唔會默到一半先知。</div></div>';
+        }
+        return '<div class="card" style="margin:8px 0;padding:10px 12px">' +
+          '<strong>' + esc(r.label) + '</strong> ✅ 有 ' + r.voices.length + ' 把聲，實際用緊：<strong>' + esc(r.voice) + '</strong>' +
+          '<div class="small muted">逐把試聽，揀啱語言先好默書：</div>' +
+          r.voices.slice(0, 6).map(function (v, vi) {
+            return '<div class="row" style="margin-top:6px"><span class="small">' + esc(v.name) + '（' + esc(v.lang) + '）</span>' +
+              '<button class="btn ghost small noflex" data-voice-test="' + r.lang + '|' + vi + '" style="min-height:44px">▶ 試聽</button></div>';
+          }).join('') + '</div>';
+      }).join('');
+    $$('[data-voice-test]', box).forEach(function (b) {
+      b.onclick = function () {
+        var parts = b.dataset.voiceTest.split('|');
+        var v = voicesFor(parts[0])[+parts[1]];
+        var sample = parts[0] === 'en' ? 'The cat sat on the mat.' : '今天天氣很好，我們去公園。';
+        speak(sample, parts[0], { voice: v });
+      };
+    });
   }
   showVoiceCheck();
   if (window.speechSynthesis) speechSynthesis.onvoiceschanged = function () { refreshVoices(); showVoiceCheck(); };
@@ -2160,11 +2478,7 @@ VIEWS.me = function (root) {
     st.byok.push({ name: BYOK_PRESETS.agnes.name, endpoint: BYOK_PRESETS.agnes.endpoint, model: BYOK_PRESETS.agnes.model, key: '' });
     save(); renderByok(root);
   };
-  $('#exportBtn', root).onclick = function () {
-    var data = C.stripSecrets(S);
-    downloadFile('dictation-wordbook-backup-' + C.todayStr() + '.json', JSON.stringify(data, null, 2), 'application/json');
-    toast('備份已下載（唔包 AI Key）');
-  };
+  $('#exportBtn', root).onclick = function () { exportBackup(); render(); };
   $('#importBtn', root).onclick = function () { $('#importFile', root).click(); };
   $('#importFile', root).onchange = function (e) {
     var f = e.target.files[0]; if (!f) return;
