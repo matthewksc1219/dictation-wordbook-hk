@@ -1,8 +1,8 @@
-/* Service worker v1.0.3: network-first for the app shell so a new deploy is
+/* Service worker v1.0.4: network-first for the app shell so a new deploy is
    seen on the next refresh; cache is only an offline fallback.
    (Old versions were cache-first with ignoreSearch, which trapped users on
    stale builds even with ?v= parameters.) */
-var CACHE = 'dwbhk-v1.0.3';
+var CACHE = 'dwbhk-v1.0.4';
 var ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'version.json', 'icon.svg',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/core.js', 'js/data.js', 'js/strokes.js', 'js/app.js',
