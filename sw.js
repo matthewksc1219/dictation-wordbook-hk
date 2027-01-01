@@ -1,8 +1,8 @@
-/* Service worker v1.0.5: network-first for the app shell so a new deploy is
+/* Service worker v1.0.6: network-first for the app shell so a new deploy is
    seen on the next refresh; cache is only an offline fallback.
    (Old versions were cache-first with ignoreSearch, which trapped users on
    stale builds even with ?v= parameters.) */
-var CACHE = 'dwbhk-v1.0.5';
+var CACHE = 'dwbhk-v1.0.6';
 var ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'version.json', 'icon.svg',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/core.js', 'js/data.js', 'js/templates.js', 'js/strokes.js', 'js/app.js',
@@ -45,7 +45,7 @@ self.addEventListener('fetch', function (e) {
   /* Everything else (navigation, index.html, version.json, JS, manifest):
      network-first, cache only as offline fallback. */
   e.respondWith(
-    fetch(e.request).then(function (res) {
+    fetch(e.request, { cache: 'no-cache' }).then(function (res) {
       if (res && res.ok) {
         var copy = res.clone();
         caches.open(CACHE).then(function (c) { c.put(e.request, copy); });
