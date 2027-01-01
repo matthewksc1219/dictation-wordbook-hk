@@ -3,7 +3,8 @@
 (function () {
 'use strict';
 var C = window.DWBCore, DATA = window.DWB_DATA, TPL = window.DWB_TEMPLATES || { ALL: [] };
-var VERSION = '1.0.6';
+var CLS = window.DWB_CLASSIFY || null, PSG = window.DWB_PASSAGE || { PASSAGES: [] };
+var VERSION = '1.0.7';
 var LS_KEY = 'dwbhk_public_v1';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -81,7 +82,7 @@ function defaultSettings() {
     voiceLang: 'yue', voiceTone: 1, speed: 1, repeatGap: 3, wordRepeat: 2, sentRepeat: 3,
     writeSecPerChar: 6, readPunct: false, order: 'seq', showPinyin: true, toneColor: true,
     dictMode: 'self', timerOn: true, byok: [], lastBackupAt: null, backupSnoozeUntil: null,
-    elder: false, voiceGuide: false, guideSeen: false, tplSubject: 'zh', tplGrade: 'all', tplTheme: 'all', tplFormat: 'all', tplDone: [] };
+    elder: false, voiceGuide: false, guideSeen: false, tplSubject: 'zh', tplGrade: 'all', tplTheme: 'all', tplFormat: 'all', tplClass: '全部用字', psCat: '全部', tplDone: [] };
 }
 function seedDemo() {
   var today = C.todayStr();
@@ -269,7 +270,7 @@ function renderNav() {
   var due = dueReviewWords().length;
   var tabs = [['home', '📖', t('home')], ['books', '📚', t('books')], ['me', '🌻', t('me')]];
   $('#bottomNav').innerHTML = tabs.map(function (tb) {
-    var on = (view.name === tb[0]) || (tb[0] === 'home' && ['task','create','recognize','dictate','score','wrong','practice','plan','reading','pair','packs','templates','mastery','report'].indexOf(view.name) >= 0) ||
+    var on = (view.name === tb[0]) || (tb[0] === 'home' && ['task','create','recognize','dictate','score','wrong','practice','plan','reading','pair','packs','templates','mastery','report','classify','passage'].indexOf(view.name) >= 0) ||
       (tb[0] === 'books' && ['book','learn'].indexOf(view.name) >= 0);
     return '<button class="' + (on ? 'on' : '') + '" data-nav="' + tb[0] + '"><span class="ic">' + tb[1] + '</span>' + esc(tb[2]) +
       (tb[0] === 'home' && due ? '<span class="dot">' + due + '</span>' : '') + '</button>';
@@ -1339,6 +1340,10 @@ VIEWS.recognize = function (root, p) {
         '<div style="text-align:center;font-size:1.6rem;font-weight:800">' +
         chars.map(function (c, i) { return '<span style="' + (i === charIdx ? 'color:var(--amber);text-decoration:underline' : '') + '">' + esc(c) + '</span>'; }).join('') + '</div>' +
         '<p style="text-align:center" class="muted">' + readingLine(item) + (item.meaning ? ' · ' + esc(item.meaning) : '') + '</p>' +
+        (CLS && !S.settings.elder ? '<div class="card" style="text-align:center"><strong>🏷️ 用字分類</strong>' +
+          classTagsHTML(item, item.kind === 'en' ? 'en' : 'zh') +
+          (item.kind !== 'en' && S.settings.mode === 'advanced' ? '<p class="muted small">' + esc(CLS.zhDetail(item.text)) + '</p>' : '') +
+          '</div>' : '') +
         (item.kind !== 'en' && chars.length > 1 ? '<div class="row"><button class="btn ghost small" id="charPrev">‹ 上一個字</button><button class="btn ghost small" id="charNext">下一個字 ›</button></div>' : '');
     } else if (mode === 'stroke') {
       html += '<div class="tian"><canvas id="strokeCanvas" width="600" height="600"></canvas></div>' +
@@ -2041,6 +2046,109 @@ VIEWS.dictate = function (root, p) {
   }
   runItem();
 };
+/* ----- marking / grading system ----- */
+function markingSettings() {
+  if (!S.settings.marking) S.settings.marking = { standard: 'gentle', per: 'word',
+    punctuation: false, caseSensitive: false, tone: true, variants: '牀床 嘆歎 孃娘 裏裡' };
+  return S.settings.marking;
+}
+function variantOK(a, b) {
+  var groups = (markingSettings().variants || '').split(/\s+/).filter(Boolean);
+  return groups.some(function (g) { return g.indexOf(a) >= 0 && g.indexOf(b) >= 0; });
+}
+function autoComment(results) {
+  var right = results.filter(function (r) { return r.ok; });
+  var wrong = results.filter(function (r) { return !r.ok; });
+  var causes = {};
+  wrong.forEach(function (r) { var c = causeLabel(r.cause || 'other'); causes[c] = (causes[c] || 0) + 1; });
+  var topCause = Object.keys(causes).sort(function (a, b) { return causes[b] - causes[a]; })[0];
+  var txt = '今次啱咗 ' + right.length + '／' + results.length + '。';
+  if (right.length) txt += right.slice(0, 3).map(function (r) { return '「' + r.text + '」'; }).join('、') + ' 寫得啱，好叻！';
+  if (wrong.length) txt += ' 要留意：' + wrong.slice(0, 3).map(function (r) { return '「' + r.text + '」'; }).join('、') +
+    (topCause ? '，多數係' + topCause + '，' : '，') + '入咗錯題本，按複習日子慢慢練就得，唔使急。';
+  else txt += ' 全部寫啱，繼續保持！';
+  txt += ' 下一步建議：' + (wrong.length ? '先重默錯嗰啲，再做形近／同音分類練習。' : '可以挑戰下一課或者全篇默書。');
+  return txt;
+}
+function markingPanelHTML(results) {
+  var ms = markingSettings();
+  var causes = {};
+  results.filter(function (r) { return !r.ok; }).forEach(function (r) {
+    var c = causeLabel(r.cause || 'other'); causes[c] = (causes[c] || 0) + 1;
+  });
+  return '<div class="card"><h3 style="margin-top:0">📝 批改</h3>' +
+    '<p class="muted small">評分標準：<strong>' + (ms.standard === 'school' ? '學校版（每詞計分，錯一詞扣一詞分）' : '溫和版（SEN：唔扣星，講啱咗幾多）') + '</strong>；' +
+    '標點' + (ms.punctuation ? '計分' : '唔計分') + '、英文大小寫' + (ms.caseSensitive ? '計' : '唔計') +
+    '、拼音聲調' + (ms.tone ? '計' : '唔計') + '、異體字接受：' + esc(ms.variants) + '。漏字多字喺逐字核對標示，唔額外扣星。</p>' +
+    '<div class="row" style="flex-wrap:wrap"><button class="btn ghost small" data-mstd="gentle">溫和版</button>' +
+    '<button class="btn ghost small" data-mstd="school">學校版</button>' +
+    '<button class="btn ghost small" id="mTogglePunc">標點計分：' + (ms.punctuation ? '開' : '關') + '</button>' +
+    '<button class="btn ghost small" id="mToggleCase">大小寫計：' + (ms.caseSensitive ? '開' : '關') + '</button>' +
+    '<button class="btn ghost small" id="mToggleTone">聲調計：' + (ms.tone ? '開' : '關') + '</button></div>' +
+    (Object.keys(causes).length ? '<p class="small"><strong>錯因統計：</strong>' +
+      Object.keys(causes).map(function (c) { return esc(c) + ' × ' + causes[c]; }).join('、') + '</p>' : '') +
+    '<label class="small"><strong>評語（可修改）</strong></label>' +
+    '<textarea id="mComment" rows="3">' + esc(autoComment(results)) + '</textarea>' +
+    '<div class="row"><input id="mSign" placeholder="家長／老師簽名" style="flex:1">' +
+    '<input id="mDate" type="date" value="' + C.todayStr() + '" style="flex:1"></div>' +
+    '<div class="row" style="flex-wrap:wrap;margin-top:8px">' +
+    '<button class="btn small" id="mPrintReport">🖨️ 列印批改報告 PDF</button>' +
+    '<button class="btn teal small" id="mRedoWrong">🔁 只重默錯嗰啲</button>' +
+    '<button class="btn ghost small" id="mSaveRecord">💾 保存批改紀錄</button></div>' +
+    '<p class="muted small">爭議字形可撳每題「改判」推翻判斷，分數即時更新並記錄；OCR 低信心唔會自動判錯，要人確認。</p></div>';
+}
+function bindMarkingPanel(root, task, results, rerender) {
+  $$('[data-mstd]', root).forEach(function (b) {
+    b.onclick = function () { markingSettings().standard = b.dataset.mstd; save(); rerender(); };
+  });
+  var tp = $('#mTogglePunc', root); if (tp) tp.onclick = function () { var m = markingSettings(); m.punctuation = !m.punctuation; save(); rerender(); };
+  var tc = $('#mToggleCase', root); if (tc) tc.onclick = function () { var m = markingSettings(); m.caseSensitive = !m.caseSensitive; save(); rerender(); };
+  var tt = $('#mToggleTone', root); if (tt) tt.onclick = function () { var m = markingSettings(); m.tone = !m.tone; save(); rerender(); };
+  var pr = $('#mPrintReport', root);
+  if (pr) pr.onclick = function () {
+    var right = results.filter(function (r) { return r.ok; }).length;
+    var comment = ($('#mComment', root) || {}).value || '';
+    var sign = ($('#mSign', root) || {}).value || '';
+    var date = ($('#mDate', root) || {}).value || C.todayStr();
+    var causes = {};
+    results.filter(function (r) { return !r.ok; }).forEach(function (r) {
+      var c = causeLabel(r.cause || 'other'); causes[c] = (causes[c] || 0) + 1;
+    });
+    var m = modal('<div class="print-area"><h2>默書批改報告</h2>' +
+      '<p>' + esc(task ? task.title : '默書') + ' · ' + esc(date) + ' · 啱咗 ' + right + '／' + results.length + '</p>' +
+      results.map(function (r, i) {
+        return '<p>' + (i + 1) + '. ' + (r.ok ? '✅' : '❌') + ' <strong style="font-size:1.3rem">' + esc(r.text) + '</strong>' +
+          (!r.ok && r.given ? '（寫咗：' + esc(r.given) + '，錯因：' + esc(causeLabel(r.cause)) + '）' : '') +
+          (r.overridden ? '（家長改判）' : '') + '</p>';
+      }).join('') +
+      (Object.keys(causes).length ? '<p><strong>錯因統計：</strong>' +
+        Object.keys(causes).map(function (c) { return esc(c) + ' × ' + causes[c]; }).join('、') + '</p>' : '') +
+      '<p><strong>評語：</strong>' + esc(comment) + '</p>' +
+      '<p>家長／老師簽名：' + esc(sign || '＿＿＿＿＿＿') + '　日期：' + esc(date) + '</p></div>' +
+      '<button class="btn block" onclick="window.print()">🖨️ 列印／存 PDF</button>' +
+      '<button class="btn ghost block" id="mRepClose">關閉</button>');
+    $('#mRepClose', m).onclick = closeModal;
+  };
+  var rw = $('#mRedoWrong', root);
+  if (rw) rw.onclick = function () {
+    var wrongTexts = results.filter(function (r) { return !r.ok; }).map(function (r) { return r.text; });
+    if (!wrongTexts.length) { toast('今次冇錯，唔使重默'); return; }
+    var t = { id: C.uid('task'), profile: S.activeProfile, title: '重默錯題・' + (task ? task.title : ''),
+      subject: task ? task.subject : 'zh', date: C.todayStr(), joinReview: true, lastScore: null,
+      items: wrongTexts.map(function (x) { var e = enrich(x); e.id = C.uid('w'); e.selected = true; return e; }) };
+    S.tasks.push(t); save(); go('dictate', { taskId: t.id });
+  };
+  var sr = $('#mSaveRecord', root);
+  if (sr) sr.onclick = function () {
+    if (!S.markingRecords) S.markingRecords = [];
+    S.markingRecords.unshift({ id: C.uid('mark'), date: C.todayStr(), title: task ? task.title : '默書',
+      right: results.filter(function (r) { return r.ok; }).length, total: results.length,
+      comment: ($('#mComment', root) || {}).value || '', sign: ($('#mSign', root) || {}).value || '',
+      results: results.map(function (r) { return { text: r.text, ok: !!r.ok, given: r.given || '', cause: r.cause || '', overridden: !!r.overridden }; }) });
+    S.markingRecords = S.markingRecords.slice(0, 100); save(); toast('批改紀錄已保存，可喺「我的」翻查');
+  };
+}
+
 VIEWS.score = function (root, p) {
   var task = taskById(p.taskId);
   var results = p.results || [];
@@ -2066,13 +2174,30 @@ VIEWS.score = function (root, p) {
         '<span class="badge ' + (r.ok ? 'teal' : '') + ' noflex">' + (i + 1) + '</span>' +
         '<div class="grow"><strong>' + esc(r.text) + '</strong>' +
         (!r.ok && r.given ? '<div class="muted small">你寫：' + esc(r.given) + ' · 錯因：' + esc(causeLabel(r.cause)) + '</div>' : '') +
-        '</div><span style="font-size:1.4rem">' + (r.ok ? '✅' : '❌') + '</span></div>';
+        '</div><span style="font-size:1.4rem">' + (r.ok ? '✅' : '❌') + '</span>' +
+        '<button class="btn ghost small noflex" data-override="' + i + '">改判</button></div>';
     }).join('') +
+    markingPanelHTML(results) +
     '<button class="btn block" id="scoreShare" style="margin-top:14px">📤 分享成績</button>' +
     '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="scorePrint">🖨️ 列印改正紙</button>' +
     '<button class="btn ghost small" id="scoreReceipt">🧾 完成回條 QR</button></div>' +
     '<button class="btn teal block" id="scoreBack" style="margin-top:10px">返回默書</button>';
   root.innerHTML = html;
+  bindMarkingPanel(root, task, results, function () {
+    var r2 = results.filter(function (r) { return r.ok; }).length;
+    go('score', { taskId: p.taskId, results: results,
+      score: results.length ? Math.round(r2 / results.length * 100) : 0 });
+  });
+  $$('[data-override]', root).forEach(function (b) {
+    b.onclick = function () {
+      var r = results[Number(b.dataset.override)];
+      r.ok = !r.ok; r.overridden = true;
+      toast('已改判：「' + r.text + '」而家當' + (r.ok ? '啱' : '錯'));
+      var r2 = results.filter(function (x) { return x.ok; }).length;
+      go('score', { taskId: p.taskId, results: results,
+        score: results.length ? Math.round(r2 / results.length * 100) : 0 });
+    };
+  });
   $('#scoreBack', root).onclick = function () { go('task', { id: p.taskId }); };
   $('#scoreShare', root).onclick = function () {
     var text = '《' + (task ? task.title : '默書') + '》得分 ' + p.score + '（對 ' + right + '/' + results.length + '）— 默書詞書小管家';
@@ -2458,7 +2583,10 @@ function tplCardHTML(pack) {
       return '<div class="tpl-word"><span class="badge soft noflex">' + (i + 1) + '</span>' +
         '<div class="grow"><strong style="font-size:1.15rem">' + esc(w.text) + '</strong> ' +
         '<span class="muted small">' + readingLine(w) + (w.meaning ? ' · ' + esc(w.meaning) : '') + strokeNote + '</span>' +
-        (w.example ? '<div class="muted small">' + esc(w.example) + (w.exampleZh ? ' ' + esc(w.exampleZh) : '') + '</div>' : '') + '</div>' +
+        (w.example ? '<div class="muted small">' + esc(w.example) + (w.exampleZh ? ' ' + esc(w.exampleZh) : '') + '</div>' : '') +
+        classTagsHTML(w, pack.subject, pack.grade) +
+        (CLS && pack.subject !== 'en' && S.settings.mode === 'advanced' && !S.settings.elder
+          ? '<div class="muted small">' + esc(CLS.zhDetail(w.text)) + '</div>' : '') + '</div>' +
         '<button class="icon-btn" data-tplplay="' + pack.id + ':' + i + '" aria-label="播放">🔊</button></div>';
     }).join('') +
     '<div class="row" style="margin-top:12px;flex-wrap:wrap">' +
@@ -2474,6 +2602,7 @@ VIEWS.templates = function (root) {
   var grade = S.settings.tplGrade || 'all';
   var theme = S.settings.tplTheme || 'all';
   var format = S.settings.tplFormat || 'all';
+  var tplClass = S.settings.tplClass || '全部用字';
   var kind = 'edb';
   function themesFor(s) {
     var seen = {};
@@ -2492,6 +2621,11 @@ VIEWS.templates = function (root) {
     '<div class="pills" id="tplGrades"></div>' +
     '<div class="pills" id="tplThemes"></div>' +
     '<div class="pills" id="tplFormats"></div>' +
+    (S.settings.mode === 'advanced' && !S.settings.elder
+      ? '<p class="muted small" style="margin:.2em 0">🏷️ 按用字分類篩選（進階）：</p><div class="pills" id="tplClasses"></div>' : '') +
+    '<div class="row" style="margin:10px 0;flex-wrap:wrap">' +
+    '<button class="btn teal small" id="goClassify">🏷️ 按用字分類練習</button>' +
+    '<button class="btn small" id="goPassage">📜 全句／全篇默書・範文庫</button></div>' +
     '<div id="tplSmart"></div>' +
     '<div class="searchbar"><input type="text" id="tplSearch" placeholder="🔍 搜尋範本或詞彙…" aria-label="搜尋範本"></div>' +
     '<div id="tplList"></div>' +
@@ -2525,9 +2659,21 @@ VIEWS.templates = function (root) {
     $$('#tplFormats .pill', root).forEach(function (b) {
       b.onclick = function () { format = b.dataset.fmt; S.settings.tplFormat = format; save(); drawPills(); drawList(); };
     });
+    var clsBox = $('#tplClasses', root);
+    if (clsBox && CLS) {
+      clsBox.innerHTML = CLS.CLASSES[subj].map(function (c) {
+        return '<button class="pill' + (tplClass === c ? ' on' : '') + '" data-cls="' + esc(c) + '">' + esc(c) + '</button>';
+      }).join('');
+      $$('#tplClasses .pill', root).forEach(function (b) {
+        b.onclick = function () { tplClass = b.dataset.cls; S.settings.tplClass = tplClass; save(); drawPills(); drawList(); };
+      });
+    }
     drawSmart();
   }
   function smartWords(kind) {
+    if (kind === 'due') {
+      return dueReviewWords().slice(0, 10).map(function (t) { return enrich(t); });
+    }
     if (kind === 'wrong') {
       return C.targetedWords(S.mastery, S.wrong, S.activeProfile, C.todayStr(), 10)
         .map(function (r) { return enrich(r.text); });
@@ -2565,7 +2711,13 @@ VIEWS.templates = function (root) {
       '<div class="row" style="flex-wrap:wrap">' +
       '<button class="btn teal small" data-smart="review">🔁 溫習包</button>' +
       '<button class="btn teal small" data-smart="sprint">🚀 測驗前衝刺包</button>' +
-      '<button class="btn teal small" data-smart="wrong">🔖 錯題重溫包</button></div>' +
+      '<button class="btn teal small" data-smart="wrong">🔖 錯題重溫包</button>' +
+      '<button class="btn teal small" data-smart="due">⏰ 到期溫習包</button></div>' +
+      (S.settings.mode === 'advanced' && !S.settings.elder && CLS
+        ? '<p class="small" style="margin:.6em 0 .2em"><strong>🏷️ 用字分類專題包：</strong></p><div class="pills">' +
+          CLS.CLASSES[subj].filter(function (c) { return c !== '全部用字'; }).map(function (c) {
+            return '<button class="pill" data-clspack="' + esc(c) + '">' + esc(c) + '專題</button>';
+          }).join('') + '</div>' : '') +
       (nextPack ? '<p style="margin:.6em 0 0"><strong>👵 推薦下一課：' + esc(nextPack.title) + '</strong>（' +
         esc(nextPack.term || '') + ' · 第 ' + nextPack.lesson + ' 課） ' +
         '<button class="btn small" data-nextpack="' + nextPack.id + '">開始呢課</button></p>' : '') +
@@ -2574,10 +2726,26 @@ VIEWS.templates = function (root) {
       b.onclick = function () {
         var words = smartWords(b.dataset.smart);
         if (!words.length) { toast(b.dataset.smart === 'wrong' ? '暫時冇錯題，做得好！' : '呢個篩選暫時冇詞，試下全部年級'); return; }
-        var names = { review: '溫習包', sprint: '測驗前衝刺包', wrong: '錯題重溫包' };
+        var names = { review: '溫習包', sprint: '測驗前衝刺包', wrong: '錯題重溫包', due: '到期溫習包' };
         var task = { id: C.uid('task'), profile: S.activeProfile,
           title: names[b.dataset.smart] + '默書', subject: subj === 'py' ? 'zh' : subj,
           date: C.todayStr(), joinReview: true, lastScore: null,
+          items: words.map(function (w) { var e = Object.assign(enrich(w.text), w); e.id = C.uid('w'); e.selected = true; return e; }) };
+        S.tasks.push(task); logActivity('create-task', task.title); save();
+        go('dictate', { taskId: task.id });
+      };
+    });
+    $$('[data-clspack]', box).forEach(function (b) {
+      b.onclick = function () {
+        var cls = b.dataset.clspack, seen = {}, words = [];
+        TPL.ALL.filter(function (pk) { return pk.subject === subj && pk.format !== '句子默書'; })
+          .forEach(function (pk) { pk.words.forEach(function (w) {
+            if (CLS.matchClass(w, subj, cls, pk.grade) && !seen[w.text]) { seen[w.text] = 1; words.push(w); }
+          }); });
+        words = C.shuffle(words).slice(0, 10);
+        if (!words.length) { toast('呢個分類暫時冇詞'); return; }
+        var task = { id: C.uid('task'), profile: S.activeProfile, title: cls + '專題默書',
+          subject: subj === 'py' ? 'zh' : subj, date: C.todayStr(), joinReview: true, lastScore: null,
           items: words.map(function (w) { var e = Object.assign(enrich(w.text), w); e.id = C.uid('w'); e.selected = true; return e; }) };
         S.tasks.push(task); logActivity('create-task', task.title); save();
         go('dictate', { taskId: task.id });
@@ -2607,6 +2775,8 @@ VIEWS.templates = function (root) {
       if (theme !== 'all' && p.theme !== theme) return false;
       if (format === 'listen') { /* listen-only dictation works for every pack */ }
       else if (format !== 'all' && p.format !== format) return false;
+      if (S.settings.mode === 'advanced' && CLS && tplClass !== '全部用字' &&
+        !p.words.some(function (w) { return CLS.matchClass(w, subj, tplClass, p.grade); })) return false;
       if (q && (p.title + p.theme + p.words.map(function (w) { return w.text; }).join(' ')).toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
@@ -2667,13 +2837,15 @@ VIEWS.templates = function (root) {
   }
   $$('#tplSubj button', root).forEach(function (b) {
     b.onclick = function () {
-      subj = b.dataset.s; theme = 'all';
-      S.settings.tplSubject = subj; S.settings.tplTheme = 'all'; save();
+      subj = b.dataset.s; theme = 'all'; tplClass = '全部用字';
+      S.settings.tplSubject = subj; S.settings.tplTheme = 'all'; S.settings.tplClass = tplClass; save();
       $$('#tplSubj button', root).forEach(function (x) { x.classList.toggle('on', x === b); });
       drawPills(); drawList();
     };
   });
   $('#tplSearch', root).oninput = drawList;
+  var gc = $('#goClassify', root); if (gc) gc.onclick = function () { go('classify'); };
+  var gp = $('#goPassage', root); if (gp) gp.onclick = function () { go('passage'); };
   var bulk = $('#tplBulk', root);
   if (bulk) bulk.onclick = function () {
     var ids = $$('[data-tplsel]', root).filter(function (c) { return c.checked; }).map(function (c) { return c.dataset.tplsel; });
@@ -2724,6 +2896,432 @@ VIEWS.templates = function (root) {
   drawPills(); drawList();
 };
 VIEWS.packs = VIEWS.templates;
+
+/* ----- use-character classification practice ----- */
+function classTagsHTML(w, subject, grade) {
+  if (!window.DWB_CLASSIFY || S.settings.elder) return '';
+  var tags = CLS.tagsFor(w, subject, grade);
+  var show = S.settings.mode === 'advanced' ? tags : tags.slice(0, 2);
+  if (!show.length) return '';
+  return '<div class="tpl-tags">' + show.map(function (t) {
+    return '<span class="tag cls">' + esc(t) + '</span>';
+  }).join('') + '</div>';
+}
+VIEWS.classify = function (root) {
+  var types = [
+    ['similar', '👀 形近字辨別', '睇部首分清形近字'],
+    ['homophone', '👂 同音字揀字', '同音唔同字，睇意思揀'],
+    ['polyphone', '🔀 多音字讀音', '同一個字唔同讀音'],
+    ['radical', '🧩 部首配對', '認部首知字義'],
+    ['enphonics', '🔤 英文 Phonics', 'silent e、雙字母、短母音'],
+    ['pyconfuse', '🗣️ 拼音易混音', '平翹舌、前後鼻音、n/l']
+  ];
+  root.innerHTML = backBtn() + '<h2>🏷️ 按用字分類練習</h2>' +
+    '<p class="muted">答錯唔扣星，會講明分別，慢慢嚟。</p>' +
+    '<div class="grid2">' + types.map(function (t) {
+      return '<div class="entry" data-cls="' + t[0] + '"><span class="ic">' + t[1].split(' ')[0] + '</span>' +
+        t[1].slice(2) + '<div class="muted small">' + t[2] + '</div></div>';
+    }).join('') + '</div><div id="clsQuiz"></div>';
+  bindBack(root, 'templates');
+  function shuffle(a) { return C.shuffle ? C.shuffle(a.slice()) : a.slice().sort(function () { return Math.random() - 0.5; }); }
+  function makeQuestions(kind) {
+    var qs = [];
+    if (kind === 'similar') {
+      shuffle(CLS.SIMILAR).slice(0, 8).forEach(function (g) {
+        var chars = g[0].split('');
+        var target = chars[Math.floor(Math.random() * chars.length)];
+        var info = CLS.charInfo(target);
+        if (!info.radical) return;
+        qs.push({ q: '邊個字嘅部首係「' + info.radical + '」？', options: shuffle(chars),
+          answer: target, why: g[1] });
+      });
+    } else if (kind === 'homophone') {
+      shuffle(CLS.HOMOPHONE).slice(0, 8).forEach(function (g) {
+        var chars = g[0].split('');
+        var others = shuffle(CLS.HOMOPHONE.filter(function (x) { return x !== g; }))
+          .slice(0, 2).map(function (x) { return x[0][0]; });
+        qs.push({ q: '邊一組全部都係同音字？', options: shuffle([g[0]].concat(others.map(function (o) { return o + chars[1]; }))),
+          answer: g[0], why: g[1] });
+      });
+    } else if (kind === 'polyphone') {
+      shuffle(Object.keys(CLS.POLYPHONE)).slice(0, 8).forEach(function (ch) {
+        var parts = CLS.POLYPHONE[ch].split('／').map(function (p) {
+          var m = p.trim().match(/^([a-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]+)\s+(.+)$/);
+          return m ? { py: m[1], word: m[2] } : null;
+        }).filter(Boolean);
+        if (parts.length < 2) return;
+        var pick = parts[Math.floor(Math.random() * parts.length)];
+        qs.push({ q: '「' + pick.word + '」入面嘅「' + ch + '」讀邊個音？',
+          options: shuffle(parts.map(function (p) { return p.py; })),
+          answer: pick.py, why: '「' + ch + '」係多音字：' + CLS.POLYPHONE[ch] });
+      });
+    } else if (kind === 'radical') {
+      var words = [];
+      TPL.ZH.forEach(function (p) { p.words.forEach(function (w) { words.push(w.text); }); });
+      shuffle(words).slice(0, 30).forEach(function (w) {
+        if (qs.length >= 8) return;
+        var ch = w[0], info = CLS.charInfo(ch);
+        if (!info.radical) return;
+        var others = shuffle(['氵','扌','言','木','口','日','忄','糹','足','目'].filter(function (r) { return r !== info.radical; })).slice(0, 3);
+        qs.push({ q: '「' + w + '」嘅「' + ch + '」部首係邊個？',
+          options: shuffle([info.radical].concat(others)), answer: info.radical,
+          why: CLS.zhDetail(ch) });
+      });
+    } else if (kind === 'enphonics') {
+      var ewords = [];
+      TPL.EN.forEach(function (p) { p.words.forEach(function (w) { ewords.push(w); }); });
+      shuffle(ewords).slice(0, 40).forEach(function (w) {
+        if (qs.length >= 8) return;
+        var tags = CLS.enPhonics(w.text);
+        if (!tags.length) return;
+        var all = ['silent e 長母音','雙字母組合','母音組合','雙寫字母','不發音字母','短母音'];
+        var others = shuffle(all.filter(function (t) { return tags.indexOf(t) < 0; })).slice(0, 3);
+        qs.push({ q: '英文詞「' + w.text + '」屬於邊種拼讀規律？',
+          options: shuffle([tags[0]].concat(others)), answer: tags[0],
+          why: w.text + ' ' + (w.phonetic || '') + ' ' + (w.meaning || '') + '，規律：' + tags.join('、') });
+      });
+    } else if (kind === 'pyconfuse') {
+      var pwords = [];
+      TPL.PY.forEach(function (p) { p.words.forEach(function (w) { pwords.push(w); }); });
+      shuffle(pwords).slice(0, 40).forEach(function (w) {
+        if (qs.length >= 8) return;
+        var tags = CLS.pyTags(w.text, w.pinyin);
+        var focus = tags.filter(function (t) { return ['平舌音','翹舌音','前鼻音','後鼻音','n/l 易混'].indexOf(t) >= 0; });
+        if (!focus.length) return;
+        var all2 = ['平舌音','翹舌音','前鼻音','後鼻音','n/l 易混'];
+        var others = shuffle(all2.filter(function (t) { return focus.indexOf(t) < 0; })).slice(0, 3);
+        qs.push({ q: '「' + w.text + '」（' + w.pinyin + '）有邊種易混音？',
+          options: shuffle([focus[0]].concat(others)), answer: focus[0],
+          why: w.text + ' ' + w.pinyin + '：' + tags.join('、') });
+      });
+    }
+    return qs.slice(0, 8);
+  }
+  $$('[data-cls]', root).forEach(function (b) {
+    b.onclick = function () {
+      var qs = makeQuestions(b.dataset.cls), idx = 0, right = 0;
+      var box = $('#clsQuiz', root);
+      function drawQ() {
+        if (idx >= qs.length) {
+          addStars(5, '分類練習完成'); save();
+          box.innerHTML = '<div class="card warm" style="text-align:center"><h2>做得好 🌻</h2>' +
+            '<p>今次答啱咗 ' + right + ' 題，共 ' + qs.length + ' 題。星只升唔跌，休息下再玩啦。</p></div>';
+          box.scrollIntoView({ behavior: 'smooth' });
+          return;
+        }
+        var q = qs[idx];
+        box.innerHTML = '<div class="card"><p class="muted small">第 ' + (idx + 1) + ' 題 / 共 ' + qs.length + ' 題</p>' +
+          '<h3>' + esc(q.q) + '</h3>' +
+          q.options.map(function (o) { return '<button class="opt" data-opt="' + esc(o) + '">' + esc(o) + '</button>'; }).join('') +
+          '<div id="clsWhy"></div></div>';
+        box.scrollIntoView({ behavior: 'smooth' });
+        $$('[data-opt]', box).forEach(function (btn) {
+          btn.onclick = function () {
+            var ok = btn.dataset.opt === q.answer;
+            if (ok) right++;
+            $$('[data-opt]', box).forEach(function (x) {
+              x.disabled = true;
+              if (x.dataset.opt === q.answer) x.classList.add('right');
+              else if (x === btn) x.classList.add('wrong');
+            });
+            $('#clsWhy', box).innerHTML = '<p>' + (ok ? '✅ 答啱喇！' : '唔緊要，睇下分別：') + esc(q.why) + '</p>' +
+              '<button class="btn" id="clsNext">下一題 ›</button>';
+            $('#clsNext', box).onclick = function () { idx++; drawQ(); };
+          };
+        });
+      }
+      if (!qs.length) { toast('呢類暫時未有題目'); return; }
+      drawQ();
+    };
+  });
+};
+
+/* ----- whole-sentence / whole-passage dictation ----- */
+function passageStore() {
+  if (!S.passages) S.passages = [];
+  if (!S.passageProgress) S.passageProgress = {};
+  return S.passages;
+}
+VIEWS.passage = function (root, p) {
+  p = p || {};
+  var elder = S.settings.elder;
+  if (p.id || p.custom) { passageSession(root, p); return; }
+  var cat = S.settings.psCat || '全部';
+  var cats = ['全部','短文','詩','詞','古文','名句','英文詩'];
+  var all = PSG.PASSAGES.concat(passageStore());
+  var list = all.filter(function (x) { return cat === '全部' || (x.category || '短文') === cat; });
+  root.innerHTML = backBtn() + '<h2>📜 全句／全篇默書</h2>' +
+    '<p class="muted">成句成篇咁默：聽寫、背默、填空默三種模式。範本短文同範文原文屬公用領域，白話大意原創，<strong>非官方教材</strong>。' +
+    (elder ? '嫲嫲撳開始就得，App 會逐句代讀，寫完逐句大字對答案。' : '') + '</p>' +
+    '<div class="pills" id="psCats">' + cats.map(function (c) {
+      return '<button class="pill' + (cat === c ? ' on' : '') + '" data-cat="' + c + '">' + c + '</button>';
+    }).join('') + '</div>' +
+    '<div class="card warm"><h3>✏️ 自己貼全文</h3>' +
+    '<input type="text" id="psTitle" placeholder="標題（例如：木蘭辭第一段）">' +
+    '<textarea id="psText" placeholder="貼上全句或全篇文字，系統會自動分句分段，標點保留。" style="margin-top:10px"></textarea>' +
+    '<div class="row" style="margin-top:10px"><button class="btn" id="psCustom">用呢篇開始默書</button>' +
+    '<button class="btn ghost" id="psPhoto">📷 影相 OCR 入全文</button></div>' +
+    '<p class="muted small">影相要自備 AI Key 並逐次同意，校對後先開始；唔用 AI 可以直接貼字。</p></div>' +
+    '<div id="psList">' + list.map(function (x) {
+      var sents = PSG.splitPassage(x.text);
+      var prog = (S.passageProgress || {})[x.id];
+      return '<div class="tpl-card"><strong style="font-size:1.1rem">' + esc(x.title) + '</strong>' +
+        '<div class="tpl-tags"><span class="tag">' + esc(x.category || '短文') + '</span>' +
+        '<span class="tag">' + esc(x.grade || '') + ' 建議</span><span class="tag">' + esc(x.level || '') + '</span>' +
+        (x.author ? '<span class="tag stage">' + esc(x.dynasty || '') + ' · ' + esc(x.author) + '</span>' : '') +
+        '<span class="tag">' + sents.length + ' 句</span>' +
+        (prog && prog.done < sents.length ? '<span class="tag teal">續默：第 ' + (prog.done + 1) + ' 句</span>' : '') +
+        '</div><p class="muted small">' + esc(x.text.slice(0, 60)) + '…</p>' +
+        '<div class="row"><button class="btn small" data-ps="' + esc(x.id) + '">開始默書</button>' +
+        '<button class="btn ghost small" data-psprint="' + esc(x.id) + '">🖨️ 列印默書紙</button></div></div>';
+    }).join('') + '</div>';
+  bindBack(root, 'templates');
+  $$('#psCats .pill', root).forEach(function (b) {
+    b.onclick = function () { S.settings.psCat = b.dataset.cat; save(); render(); };
+  });
+  $$('[data-ps]', root).forEach(function (b) {
+    b.onclick = function () { go('passage', { id: b.dataset.ps }); };
+  });
+  $$('[data-psprint]', root).forEach(function (b) {
+    b.onclick = function () {
+      var x = all.filter(function (y) { return y.id === b.dataset.psprint; })[0];
+      if (x) printPassage(x);
+    };
+  });
+  $('#psCustom', root).onclick = function () {
+    var text = $('#psText', root).value.trim();
+    if (!text) { toast('先貼上全文啦'); return; }
+    var item = { id: C.uid('ps'), subject: /[\u4e00-\u9fff]/.test(text) ? 'zh' : 'en',
+      grade: '', title: $('#psTitle', root).value.trim() || '自訂全篇默書',
+      level: '自訂', category: '短文', text: text, pinyin: '', jyutping: '', keywords: [], custom: true };
+    passageStore().unshift(item); save();
+    go('passage', { id: item.id });
+  };
+  $('#psPhoto', root).onclick = function () { go('create', { mode: 'photo', capture: true }); };
+};
+function printPassage(x) {
+  var sents = PSG.splitPassage(x.text);
+  var m = modal('<h2>🖨️ ' + esc(x.title) + '</h2>' +
+    '<div class="seg" id="psPrintMode"><button data-pm="grid" class="on">格仔紙</button>' +
+    '<button data-pm="line">橫線紙</button><button data-pm="answer">答案紙（大字）</button></div>' +
+    '<div id="psPrintBody" style="margin-top:14px"></div>' +
+    '<div class="row no-print" style="margin-top:12px"><button class="btn" id="psDoPrint">列印／儲存 PDF</button>' +
+    '<button class="btn ghost" id="psClosePrint">關閉</button></div>');
+  function draw(mode) {
+    var body = $('#psPrintBody', m);
+    if (mode === 'answer') {
+      body.innerHTML = '<h3>' + esc(x.title) + '（答案）</h3>' +
+        x.text.split(/\n+/).map(function (para) {
+          return '<p style="font-size:1.5rem;line-height:2">' + esc(para) + '</p>';
+        }).join('') + (x.gloss ? '<p class="muted">白話大意：' + esc(x.gloss) + '</p>' : '');
+    } else if (mode === 'line') {
+      body.innerHTML = '<h3>' + esc(x.title) + ' 全篇默書</h3><p>姓名：＿＿＿＿＿＿ 日期：＿＿＿＿＿＿</p>' +
+        sents.map(function (s, i) {
+          return '<p>第 ' + (i + 1) + ' 句</p>' +
+            '<div style="border-bottom:2px solid #999;height:52px"></div>'.repeat(Math.max(1, Math.ceil(s.text.length / 18)));
+        }).join('');
+    } else {
+      body.innerHTML = '<h3>' + esc(x.title) + ' 全篇默書</h3><p>姓名：＿＿＿＿＿＿ 日期：＿＿＿＿＿＿</p>' +
+        sents.map(function (s, i) {
+          var cells = '';
+          for (var k = 0; k < s.text.replace(/[，。！？、；：「」\s]/g, '').length; k++)
+            cells += '<span class="tian-print"></span>';
+          return '<p>第 ' + (i + 1) + ' 句</p><div>' + cells + '</div>';
+        }).join('');
+    }
+  }
+  draw('grid');
+  $$('#psPrintMode button', m).forEach(function (b) {
+    b.onclick = function () {
+      $$('#psPrintMode button', m).forEach(function (x2) { x2.classList.toggle('on', x2 === b); });
+      draw(b.dataset.pm);
+    };
+  });
+  $('#psDoPrint', m).onclick = function () { window.print(); };
+  $('#psClosePrint', m).onclick = closeModal;
+}
+function passageSession(root, p) {
+  var all = PSG.PASSAGES.concat(passageStore());
+  var item = all.filter(function (x) { return x.id === p.id; })[0];
+  if (!item) { root.innerHTML = backBtn() + '<p>搵唔到呢篇。</p>'; bindBack(root, 'passage'); return; }
+  var sents = PSG.splitPassage(item.text);
+  var elder = S.settings.elder;
+  var mode = p.mode || 'listen';
+  var prog = (S.passageProgress || {})[item.id] || { done: 0, answers: {} };
+  var idx = Math.min(prog.done || 0, Math.max(0, sents.length - 1));
+  var answers = prog.answers || {};
+  var revealed = {};
+  var clozeRatio = 0.2;
+  function saveProg(done) {
+    if (!S.passageProgress) S.passageProgress = {};
+    S.passageProgress[item.id] = { done: done, answers: answers, mode: mode, at: C.todayStr() };
+    save();
+  }
+  function speakSent(i) {
+    var lang = item.subject === 'en' ? 'en' : (S.settings.voiceLang === 'putonghua' ? 'putonghua' : 'yue');
+    var text = sents[i].text;
+    if (!S.settings.readPunct) text = text.replace(/[，。！？、；：「」]/g, ' ');
+    return speak(text, lang);
+  }
+  function draw() {
+    var pct = sents.length ? Math.round(idx / sents.length * 100) : 0;
+    var html = backBtn() + '<h2>' + esc(item.title) + '</h2>' +
+      (item.author ? '<p class="muted">' + esc(item.dynasty || '') + ' · ' + esc(item.author) +
+        '（古典原文屬公用領域，白話大意原創，非官方教材）</p>' : '') +
+      '<div class="seg" id="psMode">' +
+      [['listen','👂 聽寫'],['recite','🧠 背默'],['cloze','✏️ 填空默']].map(function (m) {
+        return '<button data-m="' + m[0] + '" class="' + (mode === m[0] ? 'on' : '') + '">' + m[1] + '</button>';
+      }).join('') + '</div>' +
+      '<p class="muted small" style="margin:.6em 0">第 ' + (idx + 1) + ' 句 / 共 ' + sents.length + ' 句' +
+      (sents[idx] ? ' · 第 ' + (sents[idx].para + 1) + ' 段' : '') + ' · 中途休息會記住進度，唔使重頭。</p>' +
+      '<div class="progress"><i style="width:' + pct + '%"></i></div>';
+    if (mode === 'listen') {
+      html += '<div class="card warm" style="text-align:center"><p>聽 App 逐句讀出嚟，寫低你聽到嘅句子。</p>' +
+        '<div class="row"><button class="btn" id="psPlay">▶ 讀呢句</button>' +
+        '<button class="btn ghost" id="psSlow">🐢 慢啲讀</button></div>' +
+        '<label class="checkrow"><span class="grow">讀埋標點</span>' +
+        '<label class="toggle"><input type="checkbox" id="psPunct"' + (S.settings.readPunct ? ' checked' : '') + '><i></i></label></label></div>';
+    } else if (mode === 'recite') {
+      html += '<div class="card"><h3>先睇全文記住，再遮住默寫</h3>' +
+        sents.map(function (s, i) {
+          var show = revealed[i] || i === idx && revealed.current;
+          return '<p style="font-size:' + (elder ? '1.5rem' : '1.15rem') + ';line-height:1.9">' +
+            (show ? esc(s.text) : esc(PSG.firstCharHints(s.text)[0] || '＿＿')) +
+            ' <button class="btn ghost small" data-reveal="' + i + '">' + (show ? '遮住' : '解鎖提示') + '</button></p>';
+        }).join('') +
+        '<p class="muted small">提示用咗唔扣星。關鍵詞：' + esc((item.keywords || []).join('、') || '—') + '</p>' +
+        (item.pinyin ? '<label class="checkrow"><span class="grow">拼音提示</span>' +
+          '<label class="toggle"><input type="checkbox" id="psPyHint"><i></i></label></label>' +
+          '<p class="muted" id="psPyText" style="display:none">' + esc(item.pinyin) + '</p>' : '') +
+        (item.jyutping ? '<p class="muted small">粵拼：' + esc(item.jyutping) + '</p>' : '') +
+        (item.gloss ? '<details class="fold"><summary>白話大意（原創）</summary><p>' + esc(item.gloss) + '</p></details>' : '') +
+        '</div>';
+    } else {
+      var cz = PSG.cloze(sents[idx].text, clozeRatio, item.keywords || []);
+      html += '<div class="card"><h3>填空默：填返挖空嘅詞</h3>' +
+        '<p style="font-size:' + (elder ? '1.6rem' : '1.3rem') + ';line-height:2">' + esc(cz.display) + '</p>' +
+        '<label class="flabel">挖空比例</label><div class="seg" id="psClozeRatio">' +
+        [[0.1,'少啲'],[0.2,'適中'],[0.4,'多啲']].map(function (r) {
+          return '<button data-r="' + r[0] + '" class="' + (clozeRatio === r[0] ? 'on' : '') + '">' + r[1] + '</button>';
+        }).join('') + '</div>' +
+        '<p class="muted small">答案提示（唔扣星）：' + esc(cz.answers.join('、')) + '</p></div>';
+    }
+    html += '<label class="flabel">喺度打字默寫第 ' + (idx + 1) + ' 句（手寫就寫喺紙，之後逐句對答案）</label>' +
+      '<textarea id="psAnswer" placeholder="打字默寫呢句…">' + esc(answers[idx] || '') + '</textarea>' +
+      '<div class="row" style="margin-top:12px">' +
+      '<button class="btn ghost" id="psPrev"' + (idx === 0 ? ' disabled' : '') + '>‹ 上一句</button>' +
+      '<button class="btn teal" id="psCheck">對答案</button>' +
+      '<button class="btn" id="psNext">' + (idx >= sents.length - 1 ? '完成全篇' : '下一句 ›') + '</button></div>' +
+      '<div class="row" style="margin-top:10px"><button class="btn ghost small" id="psRest">☕ 休息，續默進度已儲存</button>' +
+      '<button class="btn ghost small" id="psPrint">🖨️ 列印默書紙／答案紙</button></div>' +
+      '<div id="psResult"></div>';
+    root.innerHTML = html;
+    bindBack(root, 'passage');
+    $$('#psMode button', root).forEach(function (b) {
+      b.onclick = function () { answers[idx] = $('#psAnswer', root).value; mode = b.dataset.m; saveProg(idx); draw(); };
+    });
+    var play = $('#psPlay', root);
+    if (play) play.onclick = function () { speakSent(idx); };
+    var slow = $('#psSlow', root);
+    if (slow) slow.onclick = function () {
+      var lang = item.subject === 'en' ? 'en' : (S.settings.voiceLang === 'putonghua' ? 'putonghua' : 'yue');
+      speak(sents[idx].text, lang, { rate: 0.7 });
+    };
+    var punct = $('#psPunct', root);
+    if (punct) punct.onchange = function () { S.settings.readPunct = punct.checked; save(); };
+    $$('[data-reveal]', root).forEach(function (b) {
+      b.onclick = function () { answers[idx] = $('#psAnswer', root).value; revealed[b.dataset.reveal] = !revealed[b.dataset.reveal]; draw(); };
+    });
+    var pyHint = $('#psPyHint', root);
+    if (pyHint) pyHint.onchange = function () { $('#psPyText', root).style.display = pyHint.checked ? '' : 'none'; };
+    $$('#psClozeRatio button', root).forEach(function (b) {
+      b.onclick = function () { answers[idx] = $('#psAnswer', root).value; clozeRatio = +b.dataset.r; draw(); };
+    });
+    $('#psPrev', root).onclick = function () { answers[idx] = $('#psAnswer', root).value; idx = Math.max(0, idx - 1); saveProg(idx); draw(); };
+    $('#psRest', root).onclick = function () { answers[idx] = $('#psAnswer', root).value; saveProg(idx); toast('進度已儲存，休息完返嚟續默'); go('passage'); };
+    $('#psPrint', root).onclick = function () { printPassage(item); };
+    $('#psCheck', root).onclick = function () { checkSentence(); };
+    $('#psNext', root).onclick = function () {
+      answers[idx] = $('#psAnswer', root).value;
+      if (idx >= sents.length - 1) { finishPassage(); }
+      else { idx++; saveProg(idx); draw(); }
+    };
+  }
+  function diffHTML(d) {
+    return d.ops.map(function (o) {
+      if (o.type === 'ok') return esc(o.exp);
+      if (o.type === 'wrong') return '<span style="background:#fdf0ee;color:var(--red);border-radius:4px;padding:0 2px" title="你寫：' + esc(o.act) + '">' + esc(o.exp) + '</span>';
+      if (o.type === 'missing') return '<span style="background:#fff3d9;color:var(--amber);border-radius:4px;padding:0 2px" title="漏字">' + esc(o.exp) + '</span>';
+      return '<span style="background:#e3f2ee;color:var(--teal);border-radius:4px;padding:0 2px;text-decoration:line-through" title="多字">' + esc(o.act) + '</span>';
+    }).join('');
+  }
+  function checkSentence() {
+    var act = $('#psAnswer', root).value;
+    answers[idx] = act; saveProg(idx);
+    var box = $('#psResult', root);
+    if (!act.trim()) {
+      box.innerHTML = '<div class="card"><h3>逐句對答案（大字）</h3>' +
+        '<p style="font-size:' + (elder ? '2rem' : '1.6rem') + ';line-height:1.9">' + esc(sents[idx].text) + '</p>' +
+        '<p class="muted">手寫嘅話，照大字逐字對，啱就撳下一句。</p>' +
+        (item.subject !== 'en' && CLS ? '<p class="muted small">難字分類：' + esc(CLS.zhDetail(sents[idx].text.replace(/[，。！？、；：「」]/g, '').slice(0, 8))) + '</p>' : '') +
+        '</div>';
+      return;
+    }
+    var r = PSG.checkPassage(sents[idx].text, act, S.settings.readPunct);
+    var row = r.rows[0];
+    box.innerHTML = '<div class="card"><h3>' + (row.perfect ? '✅ 呢句全啱！' : '睇下邊度唔同') + '</h3>' +
+      '<p style="font-size:' + (elder ? '1.8rem' : '1.4rem') + ';line-height:1.9">' + diffHTML(row.diff) + '</p>' +
+      '<p class="muted">紅色係錯字、黃色係漏字、綠色劃線係多字。啱咗 ' + row.diff.right + ' 個字' +
+      (row.diff.wrong ? '，錯 ' + row.diff.wrong + ' 個' : '') +
+      (row.diff.missing ? '，漏 ' + row.diff.missing + ' 個' : '') +
+      (row.diff.extra ? '，多 ' + row.diff.extra + ' 個' : '') + '。</p></div>';
+  }
+  function finishPassage() {
+    var full = sents.map(function (s, i) { return answers[i] || ''; }).join('\n');
+    var typed = full.replace(/\s/g, '').length > 0;
+    var html = '<div class="card warm" style="text-align:center">' + LAMB_SVG + '<h2>全篇完成 🌻</h2>';
+    if (typed) {
+      var r = PSG.checkPassage(item.text, full, S.settings.readPunct);
+      html += '<p style="font-size:1.3rem">啱咗 <strong>' + r.totals.perfectSentences + '</strong> 句（共 ' +
+        r.totals.sentences + ' 句），啱咗 <strong>' + r.totals.right + '</strong> 個字</p>' +
+        (elder ? '' : '<p class="muted">錯字 ' + r.totals.wrong + ' · 漏字 ' + r.totals.missing + ' · 多字 ' + r.totals.extra + '</p>');
+      html += r.rows.map(function (row, i) {
+        return '<div style="text-align:left;margin:10px 0"><strong>第 ' + (i + 1) + ' 句 ' +
+          (row.perfect ? '✅' : '再睇下') + '</strong><p style="font-size:1.25rem;line-height:1.9">' +
+          diffHTML(row.diff) + '</p></div>';
+      }).join('');
+      /* wrong chars into wrong book with classification */
+      var seen = {};
+      r.wrongChars.forEach(function (ch) {
+        if (seen[ch]) return; seen[ch] = 1;
+        var tags = CLS ? CLS.zhTags(ch).slice(0, 3).join('、') : '';
+        if (!S.wrong.some(function (w) { return w.profile === S.activeProfile && w.text === ch; })) {
+          S.wrong.push({ id: C.uid('wrong'), profile: S.activeProfile, text: ch,
+            cause: '全篇默書錯字' + (tags ? '（' + tags + '）' : ''),
+            nextReview: C.addDays(C.todayStr(), 1), addedAt: C.todayStr() });
+        }
+        recordMastery(ch, false, 'passage');
+      });
+      if (r.wrongChars.length) html += '<p class="muted">錯字已入錯題本，連用字分類，聽日溫習。</p>';
+    } else {
+      html += '<p>手寫完成，逐句大字對答案啦。</p>' + sents.map(function (s, i) {
+        return '<p style="font-size:1.5rem;line-height:1.9;text-align:left">第 ' + (i + 1) + ' 句：' + esc(s.text) + '</p>';
+      }).join('');
+    }
+    html += '<div class="row"><button class="btn" id="psAgain">再默一次</button>' +
+      '<button class="btn ghost" id="psBackList">返全篇列表</button></div></div>';
+    root.innerHTML = backBtn() + html;
+    bindBack(root, 'passage');
+    addStars(10, '全篇默書完成');
+    logActivity('passage', item.title);
+    if (!S.passageProgress) S.passageProgress = {};
+    S.passageProgress[item.id] = { done: 0, answers: {}, mode: mode, at: C.todayStr(), completed: true };
+    save();
+    $('#psAgain', root).onclick = function () { go('passage', { id: item.id }); };
+    $('#psBackList', root).onclick = function () { go('passage'); };
+  }
+  draw();
+}
 
 VIEWS.reading = function (root) {
   root.innerHTML = backBtn() + '<h2>閱讀查詞</h2>' +
